@@ -5,7 +5,8 @@ import com.example.core.model.ApiKeyEntry
 import com.example.core.model.DiagnosticLogItem
 import com.example.core.model.GlossaryTermItem
 import com.example.core.model.HistoryItem
-import com.example.core.pipeline.ExternalProviderClient
+import com.example.core.model.ProviderCatalog
+import com.example.core.pipeline.GeminiAiEngine
 import com.example.core.pipeline.KeyTestResult
 import com.example.core.security.AndroidKeystoreCipher
 import com.example.core.security.KeyCipher
@@ -21,8 +22,7 @@ import kotlinx.coroutines.flow.map
 
 class FayroozRepository(
     context: Context,
-    private val cipher: KeyCipher = AndroidKeystoreCipher(),
-    val externalClient: ExternalProviderClient = ExternalProviderClient()
+    private val cipher: KeyCipher = AndroidKeystoreCipher()
 ) {
     private val db = FayroozDatabase.getInstance(context)
     private val dao = db.dao()
@@ -55,12 +55,12 @@ class FayroozRepository(
         }
     }
 
-    val apiKeys: Flow<List<ApiKeyEntry>> = dao.observeApiKeys().map { list ->
-        list.map {
+    val geminiKeyEntry: Flow<ApiKeyEntry?> = dao.observeApiKeys().map { list ->
+        list.firstOrNull { it.providerId == ProviderCatalog.GEMINI_KEY_ID }?.let {
             ApiKeyEntry(
                 providerId = it.providerId,
                 maskedKey = it.maskedKey,
-                customEndpoint = it.customEndpoint,
+                customEndpoint = "",
                 lastTestStatus = it.lastTestStatus,
                 lastTestLatencyMs = it.lastTestLatencyMs,
                 isValid = it.isValid,
@@ -144,32 +144,39 @@ class FayroozRepository(
 
     suspend fun clearCache() = dao.clearCache()
 
-    suspend fun saveApiKey(providerId: String, plainKey: String, customEndpoint: String) {
-        val encrypted = if (plainKey.isNotBlank()) runCatching { cipher.encrypt(plainKey.trim()) }.getOrDefault("") else ""
-        val masked = if (plainKey.isNotBlank()) cipher.maskKey(plainKey.trim()) else if (customEndpoint.isNotBlank()) "خادم خاص" else ""
-        dao.upsertApiKey(
-            ApiKeyEntity(
-                providerId = providerId,
-                encryptedKey = encrypted,
-                maskedKey = masked,
-                customEndpoint = customEndpoint.trim(),
-                lastTestStatus = "غير مختبر",
-                isValid = null
-            )
-        )
+    suspend fun getDecryptedGeminiKey(): String {
+        val stored = dao.getApiKey(ProviderCatalog.GEMINI_KEY_ID) ?: return ""
+        if (stored.encryptedKey.isBlank()) return ""
+        return runCatching { cipher.decrypt(stored.encryptedKey) }.getOrDefault("")
     }
 
-    suspend fun deleteApiKey(providerId: String) = dao.deleteApiKey(providerId)
+    suspend fun saveAndTestGeminiKey(plainKey: String, geminiEngine: GeminiAiEngine): KeyTestResult {
+        val trimmed = plainKey.trim()
+        if (trimmed.isEmpty()) {
+            return KeyTestResult(
+                ok = false,
+                statusLabelAr = "المفتاح فارغ",
+                latencyMs = 0L,
+                detailAr = "يرجى إدخال أو لصق مفتاح Gemini API أولاً."
+            )
+        }
+        val encrypted = runCatching { cipher.encrypt(trimmed) }.getOrElse {
+            return KeyTestResult(
+                ok = false,
+                statusLabelAr = "فشل التشفير المحلي",
+                latencyMs = 0L,
+                detailAr = it.localizedMessage ?: "تعذر حفظ المفتاح داخل Android Keystore."
+            )
+        }
+        val masked = cipher.maskKey(trimmed)
+        val result = geminiEngine.testApiKey(trimmed)
 
-    suspend fun testStoredApiKey(providerId: String): KeyTestResult {
-        val stored = dao.getApiKey(providerId)
-            ?: return KeyTestResult(false, "لا يوجد مفتاح محفوظ", 0L, "أضف المفتاح أو عنوان الخادم أولاً.")
-        val decrypted = if (stored.encryptedKey.isNotBlank()) {
-            runCatching { cipher.decrypt(stored.encryptedKey) }.getOrDefault("")
-        } else ""
-        val result = externalClient.testApiKey(providerId, decrypted, stored.customEndpoint)
         dao.upsertApiKey(
-            stored.copy(
+            ApiKeyEntity(
+                providerId = ProviderCatalog.GEMINI_KEY_ID,
+                encryptedKey = encrypted,
+                maskedKey = masked,
+                customEndpoint = "",
                 lastTestStatus = result.statusLabelAr,
                 lastTestLatencyMs = result.latencyMs,
                 isValid = result.ok,
@@ -178,11 +185,29 @@ class FayroozRepository(
         )
         logEvent(
             level = if (result.ok) "INFO" else "ERROR",
-            tag = "KeyTest:$providerId",
+            tag = "GeminiKeyTest",
             message = "${result.statusLabelAr} (${result.latencyMs}ms) - ${result.detailAr}"
         )
         return result
     }
+
+    suspend fun testSavedGeminiKey(geminiEngine: GeminiAiEngine): KeyTestResult {
+        val stored = dao.getApiKey(ProviderCatalog.GEMINI_KEY_ID)
+            ?: return KeyTestResult(false, "لا يوجد مفتاح محفوظ", 0L, "أدخل مفتاح Gemini API أولاً.")
+        val decrypted = runCatching { cipher.decrypt(stored.encryptedKey) }.getOrDefault("")
+        val result = geminiEngine.testApiKey(decrypted)
+        dao.upsertApiKey(
+            stored.copy(
+                lastTestStatus = result.statusLabelAr,
+                lastTestLatencyMs = result.latencyMs,
+                isValid = result.ok,
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
+        return result
+    }
+
+    suspend fun deleteGeminiKey() = dao.deleteApiKey(ProviderCatalog.GEMINI_KEY_ID)
 
     suspend fun logEvent(level: String, tag: String, message: String) {
         dao.insertLog(DiagnosticLogEntity(level = level, tag = tag, message = message))

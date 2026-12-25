@@ -8,11 +8,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.model.ApiKeyEntry
 import com.example.core.model.AudioDspSettings
+import com.example.core.model.AvailableGeminiModel
 import com.example.core.model.ChunkQueueSettings
 import com.example.core.model.DialectCatalog
 import com.example.core.model.DiagnosticLogItem
 import com.example.core.model.DubbingSettings
 import com.example.core.model.EngineComparisonResult
+import com.example.core.model.EngineRole
 import com.example.core.model.EngineSelectionSettings
 import com.example.core.model.GlossaryTermItem
 import com.example.core.model.HistoryItem
@@ -20,15 +22,15 @@ import com.example.core.model.LanguageSettings
 import com.example.core.model.OperatingPreset
 import com.example.core.model.OverlaySettings
 import com.example.core.model.PrivacySettings
+import com.example.core.model.ProviderCatalog
 import com.example.core.model.TranscriptSegment
-import com.example.core.pipeline.AndroidDubbingEngine
 import com.example.core.pipeline.EngineDecision
 import com.example.core.pipeline.EngineManager
 import com.example.core.pipeline.GeminiAiEngine
+import com.example.core.pipeline.GeminiDubbingEngine
 import com.example.core.pipeline.KeyTestResult
 import com.example.core.pipeline.PerformanceTracker
 import com.example.core.pipeline.SubtitleFormatter
-import com.example.core.pipeline.TtsVoiceInfo
 import com.example.data.local.AppPreferencesState
 import com.example.data.repository.FayroozRepository
 import com.example.service.FayroozCaptureService
@@ -59,7 +61,9 @@ class FayroozViewModel(application: Application) : AndroidViewModel(application)
     private val geminiEngine by lazy { GeminiAiEngine() }
     private val engineManager = EngineManager()
     private val performanceTracker = PerformanceTracker()
-    private val previewDubbing = AndroidDubbingEngine(application.applicationContext)
+    private val previewDubbing by lazy {
+        GeminiDubbingEngine(geminiEngine) { repository.getDecryptedGeminiKey() }
+    }
     private val localSeq = AtomicLong(1000L)
 
     val preferences: StateFlow<AppPreferencesState> = repository.settingsStore.preferencesFlow
@@ -71,8 +75,8 @@ class FayroozViewModel(application: Application) : AndroidViewModel(application)
     val glossary: StateFlow<List<GlossaryTermItem>> = repository.glossary
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val apiKeys: StateFlow<List<ApiKeyEntry>> = repository.apiKeys
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val geminiKeyEntry: StateFlow<ApiKeyEntry?> = repository.geminiKeyEntry
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val cacheCount: StateFlow<Int> = repository.cacheCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
@@ -86,8 +90,6 @@ class FayroozViewModel(application: Application) : AndroidViewModel(application)
     val telemetry = SessionRuntimeBus.telemetry
     val overlayVisible = SessionRuntimeBus.overlayVisible
 
-    val availableVoices: StateFlow<List<TtsVoiceInfo>> = previewDubbing.availableVoices
-    val installedTtsEngines: StateFlow<List<Pair<String, String>>> = previewDubbing.installedEngines
     val ttsStatusText: StateFlow<String> = previewDubbing.statusText
 
     private val _sandboxState = MutableStateFlow<SandboxTranslationState>(SandboxTranslationState.Idle)
@@ -99,8 +101,23 @@ class FayroozViewModel(application: Application) : AndroidViewModel(application)
     private val _comparing = MutableStateFlow(false)
     val comparing: StateFlow<Boolean> = _comparing.asStateFlow()
 
+    private val _keyTesting = MutableStateFlow(false)
+    val keyTesting: StateFlow<Boolean> = _keyTesting.asStateFlow()
+
     private val _keyTestMessage = MutableStateFlow<String?>(null)
     val keyTestMessage: StateFlow<String?> = _keyTestMessage.asStateFlow()
+
+    private val _keyTestOk = MutableStateFlow<Boolean?>(null)
+    val keyTestOk: StateFlow<Boolean?> = _keyTestOk.asStateFlow()
+
+    private val _availableModels = MutableStateFlow<List<AvailableGeminiModel>>(emptyList())
+    val availableModels: StateFlow<List<AvailableGeminiModel>> = _availableModels.asStateFlow()
+
+    private val _fetchingModels = MutableStateFlow(false)
+    val fetchingModels: StateFlow<Boolean> = _fetchingModels.asStateFlow()
+
+    private val _modelsFetchMessage = MutableStateFlow<String?>(null)
+    val modelsFetchMessage: StateFlow<String?> = _modelsFetchMessage.asStateFlow()
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
@@ -108,18 +125,17 @@ class FayroozViewModel(application: Application) : AndroidViewModel(application)
     init {
         viewModelScope.launch {
             preferences.collect { p ->
-                previewDubbing.updateSettings(p.dubbing)
+                previewDubbing.updateSettings(p.dubbing, p.engines.fallbackDubbingId)
             }
         }
         viewModelScope.launch {
-            // Update initial telemetry snapshot with real RAM/battery metrics
             SessionRuntimeBus.updateTelemetry(performanceTracker.snapshot(getApplication()))
         }
     }
 
     fun currentEngineDecision(): EngineDecision {
         val p = preferences.value
-        val keyed = apiKeys.value.filter { it.isValid != false }.map { it.providerId }.toSet()
+        val keyed = if (geminiKeyEntry.value != null) setOf(ProviderCatalog.GEMINI_KEY_ID) else emptySet()
         return engineManager.selectEngines(
             settings = p.engines,
             dialectId = p.language.selectedDialectId,
@@ -133,7 +149,6 @@ class FayroozViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearBanner() {
         _statusBanner.value = null
-        _keyTestMessage.value = null
     }
 
     // --- Preferences Updates ---
@@ -153,14 +168,14 @@ class FayroozViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateDubbing(dubbing: DubbingSettings) = viewModelScope.launch {
         repository.settingsStore.updateDubbing(dubbing)
-        previewDubbing.updateSettings(dubbing)
+        previewDubbing.updateSettings(dubbing, preferences.value.engines.fallbackDubbingId)
     }
 
     fun toggleMuteDubbing() = viewModelScope.launch {
         val current = preferences.value.dubbing
         val next = current.copy(muted = !current.muted)
         repository.settingsStore.updateDubbing(next)
-        previewDubbing.updateSettings(next)
+        previewDubbing.updateSettings(next, preferences.value.engines.fallbackDubbingId)
         _statusBanner.value = if (next.muted) "تم كتم الدبلجة (الترجمة مستمرة)" else "تم تشغيل صوت الدبلجة"
     }
 
@@ -183,6 +198,66 @@ class FayroozViewModel(application: Application) : AndroidViewModel(application)
         repository.settingsStore.updateEngines(eng)
     }
 
+    fun applyCustomModel(role: EngineRole, rawModelId: String, asPrimary: Boolean) = viewModelScope.launch {
+        val cleanId = rawModelId.trim().removePrefix("models/")
+        if (cleanId.isEmpty()) {
+            _statusBanner.value = "أدخل اسم الموديل أولاً"
+            return@launch
+        }
+        val e = preferences.value.engines
+        val updated = when (role) {
+            EngineRole.ASR -> if (asPrimary) {
+                e.copy(primaryAsrId = cleanId, smartAutoSelect = false)
+            } else {
+                e.copy(fallbackAsrId = cleanId)
+            }
+            EngineRole.TRANSLATION -> if (asPrimary) {
+                e.copy(primaryTranslationId = cleanId, smartAutoSelect = false)
+            } else {
+                e.copy(fallbackTranslationId = cleanId)
+            }
+            EngineRole.DUBBING -> if (asPrimary) {
+                e.copy(primaryDubbingId = cleanId, smartAutoSelect = false)
+            } else {
+                e.copy(fallbackDubbingId = cleanId)
+            }
+            else -> e
+        }
+        repository.settingsStore.updateEngines(updated)
+        if (role == EngineRole.DUBBING && asPrimary) {
+            val nextDub = preferences.value.dubbing.copy(ttsProviderId = cleanId)
+            repository.settingsStore.updateDubbing(nextDub)
+            previewDubbing.updateSettings(nextDub, updated.fallbackDubbingId)
+        }
+        val slot = if (asPrimary) "كأساسي" else "كاحتياطي"
+        _statusBanner.value = "تم تعيين $cleanId $slot لقسم ${role.labelAr.substringBefore(" ")}"
+    }
+
+    fun fetchAvailableModels() = viewModelScope.launch {
+        val apiKey = repository.getDecryptedGeminiKey()
+        if (apiKey.isBlank()) {
+            _modelsFetchMessage.value = "أضف مفتاح Gemini API أولاً لجلب قائمة الموديلات من حسابك."
+            return@launch
+        }
+        _fetchingModels.value = true
+        _modelsFetchMessage.value = "جارٍ جلب الموديلات المتاحة من حسابك..."
+        try {
+            val models = geminiEngine.listAvailableModels(apiKey)
+            _availableModels.value = models
+            _modelsFetchMessage.value = if (models.isNotEmpty()) {
+                "تم جلب ${models.size} موديل متاح على مفتاحك. اضغط على أي موديل لتعيينه فوراً."
+            } else {
+                "لم يتم العثور على موديلات متوافقة على هذا المفتاح."
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _modelsFetchMessage.value = "تعذر جلب الموديلات: ${e.localizedMessage ?: "تحقق من الاتصال والمفتاح"}"
+        } finally {
+            _fetchingModels.value = false
+        }
+    }
+
     fun updatePrivacy(priv: PrivacySettings) = viewModelScope.launch {
         repository.settingsStore.updatePrivacy(priv)
         repository.purgeExpiredHistory(priv.retentionDays)
@@ -201,21 +276,45 @@ class FayroozViewModel(application: Application) : AndroidViewModel(application)
         repository.deleteGlossaryTerm(id)
     }
 
-    // --- Encrypted BYOK API Keys ---
-    fun saveApiKey(providerId: String, plainKey: String, customEndpoint: String) = viewModelScope.launch {
-        repository.saveApiKey(providerId, plainKey, customEndpoint)
-        _keyTestMessage.value = "تم تشفير وحفظ المفتاح محلياً باستخدام Android Keystore."
+    // --- Encrypted Single Gemini API Key (BYOK) ---
+    fun saveAndTestGeminiKey(plainKey: String) = viewModelScope.launch {
+        _keyTesting.value = true
+        _keyTestOk.value = null
+        _keyTestMessage.value = "جارٍ تشفير المفتاح واختبار الاتصال المباشر بـ Gemini API..."
+        val result: KeyTestResult = repository.saveAndTestGeminiKey(plainKey, geminiEngine)
+        _keyTesting.value = false
+        _keyTestOk.value = result.ok
+        _keyTestMessage.value = "${result.statusLabelAr} (${result.latencyMs}ms): ${result.detailAr}"
+        _statusBanner.value = if (result.ok) {
+            "تم حفظ مفتاح Gemini API واختباره بنجاح ✓"
+        } else {
+            result.statusLabelAr
+        }
+        if (result.ok) {
+            fetchAvailableModels()
+        }
     }
 
-    fun deleteApiKey(providerId: String) = viewModelScope.launch {
-        repository.deleteApiKey(providerId)
-        _keyTestMessage.value = "تم حذف المفتاح من الجهاز."
+    fun retestSavedGeminiKey() = viewModelScope.launch {
+        _keyTesting.value = true
+        _keyTestOk.value = null
+        _keyTestMessage.value = "جارٍ إعادة اختبار الاتصال بـ Gemini API..."
+        val result: KeyTestResult = repository.testSavedGeminiKey(geminiEngine)
+        _keyTesting.value = false
+        _keyTestOk.value = result.ok
+        _keyTestMessage.value = "${result.statusLabelAr} (${result.latencyMs}ms): ${result.detailAr}"
+        if (result.ok) {
+            fetchAvailableModels()
+        }
     }
 
-    fun testApiKey(providerId: String) = viewModelScope.launch {
-        _keyTestMessage.value = "جارٍ اختبار الاتصال الفعلي بالخادم..."
-        val result: KeyTestResult = repository.testStoredApiKey(providerId)
-        _keyTestMessage.value = "${result.statusLabelAr}: ${result.detailAr}"
+    fun deleteGeminiKey() = viewModelScope.launch {
+        repository.deleteGeminiKey()
+        _availableModels.value = emptyList()
+        _modelsFetchMessage.value = null
+        _keyTestOk.value = null
+        _keyTestMessage.value = "تم حذف مفتاح Gemini API من الجهاز."
+        _statusBanner.value = "تم حذف المفتاح المشفر"
     }
 
     // --- History / Cache / Privacy ---
@@ -236,7 +335,11 @@ class FayroozViewModel(application: Application) : AndroidViewModel(application)
     fun wipeAllData() = viewModelScope.launch {
         repository.wipeAllUserData()
         SessionRuntimeBus.clearSegments()
-        _statusBanner.value = "تم مسح جميع البيانات والمفاتيح والإعدادات بنجاح"
+        _availableModels.value = emptyList()
+        _modelsFetchMessage.value = null
+        _keyTestOk.value = null
+        _keyTestMessage.value = null
+        _statusBanner.value = "تم مسح جميع البيانات والمفتاح والإعدادات بنجاح"
     }
 
     fun buildExportText(): String {
@@ -246,20 +349,16 @@ class FayroozViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- TTS Preview / Engine Switch ---
-    fun switchLocalTtsEngine(packageName: String) {
-        previewDubbing.initialize(packageName)
-    }
-
+    // --- Gemini TTS Preview ---
     fun testDubbingVoice() {
         val sample = twoLineDisplay.value.let { (l1, l2) ->
             val t = "$l1 $l2".trim()
-            t.ifBlank { "مرحباً، هذا اختبار مباشر لصوت الدبلجة العربية في تطبيق فيروز." }
+            t.ifBlank { "مرحباً، هذا اختبار مباشر لصوت الدبلجة العربية عبر محرك Gemini في تطبيق فيروز." }
         }
         previewDubbing.speakTestSample(sample)
     }
 
-    // --- Real Gemini Streaming Translation Test (Works inside Emulator & Device!) ---
+    // --- Real Direct Gemini Streaming Translation Test ---
     fun runLiveTranslationTest(inputText: String) {
         val clean = inputText.trim()
         if (clean.isEmpty()) return
@@ -280,14 +379,24 @@ class FayroozViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
 
-                val preferFast = prefs.engines.primaryTranslationId == "gemini_flash_lite"
+                val apiKey = repository.getDecryptedGeminiKey()
+                if (apiKey.isBlank()) {
+                    _sandboxState.value = SandboxTranslationState.Error("أضف مفتاح Gemini API أولاً من أعلى الشاشة الرئيسية أو شاشة المحركات.")
+                    return@launch
+                }
+
+                val decision = currentEngineDecision()
+                val primaryModel = decision.translationProvider.id
+                val fallbackModel = prefs.engines.fallbackTranslationId
                 var finalArabic = ""
                 geminiEngine.streamTranslateText(
+                    apiKey = apiKey,
                     sourceText = clean,
                     languageSettings = prefs.language,
                     glossary = glossary.value,
                     recentContext = SessionRuntimeBus.segments.value.takeLast(4).map { it.translatedText },
-                    preferFastModel = preferFast
+                    primaryModelId = primaryModel,
+                    fallbackModelId = fallbackModel
                 ).collect { partial ->
                     finalArabic = partial
                     _sandboxState.value = SandboxTranslationState.Streaming(partial)
@@ -298,28 +407,27 @@ class FayroozViewModel(application: Application) : AndroidViewModel(application)
 
                 val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
                 if (finalArabic.isBlank()) {
-                    _sandboxState.value = SandboxTranslationState.Error("أعاد المحرك استجابة فارغة.")
+                    _sandboxState.value = SandboxTranslationState.Error("أعاد محرك Gemini استجابة فارغة.")
                     performanceTracker.recordTranslation(elapsed, 0, 0L, false)
                     return@launch
                 }
 
-                val modelLabel = if (preferFast) "gemini-3.5-flash-lite" else "gemini-4-hydrogen"
-                pushResultToOverlayAndDubbing(clean, finalArabic.trim(), elapsed, modelLabel)
+                pushResultToOverlayAndDubbing(clean, finalArabic.trim(), elapsed, primaryModel)
                 _sandboxState.value = SandboxTranslationState.Success(finalArabic.trim(), elapsed, fromCache = false)
 
                 if (prefs.privacy.enableTranslationCache) {
                     repository.storeCachedTranslation(clean, dialectId, finalArabic.trim())
                 }
                 if (prefs.privacy.saveHistory) {
-                    repository.saveHistory(clean, finalArabic.trim(), dialectId, "تلقائي", modelLabel, elapsed)
+                    repository.saveHistory(clean, finalArabic.trim(), dialectId, "تلقائي", primaryModel, elapsed)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Sandbox translation failed", e)
-                val msg = e.localizedMessage ?: "فشلت الترجمة. تحقق من الاتصال وإعداد Firebase AI Logic."
+                val msg = e.localizedMessage ?: "فشلت الترجمة. تحقق من صحة مفتاح Gemini API والاتصال بالإنترنت."
                 _sandboxState.value = SandboxTranslationState.Error(msg)
-                repository.logEvent("ERROR", "Translation", msg)
+                repository.logEvent("ERROR", "GeminiTranslation", msg)
                 performanceTracker.recordTranslation(0L, 0, 0L, false)
             } finally {
                 SessionRuntimeBus.updateTelemetry(performanceTracker.snapshot(getApplication()))
@@ -354,21 +462,43 @@ class FayroozViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    // --- Real Side-by-Side Engine Comparison (Hydrogen vs Flash-Lite) ---
+    // --- Real Side-by-Side Gemini Model Comparison ---
     fun runEngineComparison(sampleText: String) {
         val clean = sampleText.trim().ifBlank { "I didn't mean to freak you out, let's grab coffee and talk it over." }
         viewModelScope.launch {
+            val apiKey = repository.getDecryptedGeminiKey()
+            if (apiKey.isBlank()) {
+                _comparisonResults.value = listOf(
+                    EngineComparisonResult(
+                        providerId = ProviderCatalog.GEMINI_KEY_ID,
+                        providerName = "Gemini API",
+                        translatedOutput = "",
+                        latencyMs = 0L,
+                        error = "أضف مفتاح Gemini API أولاً لتشغيل المقارنة."
+                    )
+                )
+                return@launch
+            }
+
             _comparing.value = true
             _comparisonResults.value = emptyList()
             val prefs = preferences.value
             val results = mutableListOf<EngineComparisonResult>()
-            val targets = listOf(
-                "gemini_hydrogen" to "Gemini Hydrogen (LOW)",
-                "gemini_flash_lite" to "Gemini Flash-Lite (MINIMAL)"
+            val targets = linkedMapOf(
+                "gemini-4-hydrogen" to "Gemini 4 Hydrogen",
+                "gemini-helium" to "Gemini Helium",
+                "gemini-3.8-flash" to "Gemini 3.8 Flash",
+                "gemini-3.5-flash-lite" to "Gemini 3.5 Flash-Lite"
             )
+            val activeCustom = prefs.engines.primaryTranslationId.trim()
+            if (activeCustom.isNotBlank() && activeCustom !in targets) {
+                targets[activeCustom] = "$activeCustom (مخصّص)"
+            }
+
             for ((id, label) in targets) {
                 try {
                     val (out, ms) = geminiEngine.translateWithSpecificModel(
+                        apiKey = apiKey,
                         modelId = id,
                         sourceText = clean,
                         languageSettings = prefs.language,

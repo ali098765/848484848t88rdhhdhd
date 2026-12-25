@@ -26,10 +26,10 @@ import com.example.core.audio.SystemPlaybackCaptureSource
 import com.example.core.model.AudioEventType
 import com.example.core.model.SessionStatus
 import com.example.core.model.TranscriptSegment
-import com.example.core.pipeline.AndroidDubbingEngine
 import com.example.core.pipeline.DuplicateDetector
 import com.example.core.pipeline.EngineManager
 import com.example.core.pipeline.GeminiAiEngine
+import com.example.core.pipeline.GeminiDubbingEngine
 import com.example.core.pipeline.PerformanceTracker
 import com.example.core.pipeline.SubtitleFormatter
 import com.example.data.local.AppPreferencesState
@@ -40,7 +40,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -53,12 +52,7 @@ private const val NOTIF_ID = 7001
 /**
  * Long-running ForegroundService strictly typed as `mediaProjection`.
  * Captures INTERNAL SYSTEM AUDIO ONLY via AudioPlaybackCapture (excluding own UID).
- * Handles:
- * - Single-use Android 14+ MediaProjection token lifecycle & loss callback
- * - Decoupled DSP (sensitivity vs gain vs noise suppression + pre-roll/hangover)
- * - Bounded drop-oldest LatencyQueue (default 0)
- * - Multimodal Gemini AI Logic translation to selected Arabic dialect
- * - Strict 2-line FloatingSubtitleOverlay updates + independent DubbingQueue
+ * Uses direct Gemini REST API with the user's encrypted BYOK key for ASR, translation, and dubbing.
  */
 class FayroozCaptureService : Service() {
 
@@ -71,7 +65,7 @@ class FayroozCaptureService : Service() {
     private val eventDetector = AcousticEventDetector()
     private val duplicateDetector = DuplicateDetector()
     private val performanceTracker = PerformanceTracker()
-    private var dubbingEngine: AndroidDubbingEngine? = null
+    private var dubbingEngine: GeminiDubbingEngine? = null
     private var overlay: FloatingSubtitleOverlay? = null
 
     private var mediaProjection: MediaProjection? = null
@@ -87,7 +81,9 @@ class FayroozCaptureService : Service() {
     override fun onCreate() {
         super.onCreate()
         repository = FayroozRepository(applicationContext)
-        dubbingEngine = AndroidDubbingEngine(applicationContext).also {
+        dubbingEngine = GeminiDubbingEngine(geminiEngine) {
+            repository.getDecryptedGeminiKey()
+        }.also {
             it.setLatencyListener { dubMs -> performanceTracker.recordDubbing(dubMs) }
         }
         createNotificationChannel()
@@ -109,7 +105,7 @@ class FayroozCaptureService : Service() {
                 currentPrefs = prefs
                 dspProcessor.updateSettings(prefs.dsp)
                 latencyQueue.updateSettings(prefs.chunkQueue)
-                dubbingEngine?.updateSettings(prefs.dubbing)
+                dubbingEngine?.updateSettings(prefs.dubbing, prefs.engines.fallbackDubbingId)
                 launch(Dispatchers.Main) {
                     if (overlay?.isShowing() == true) {
                         overlay?.applySettings(prefs.overlay)
@@ -300,6 +296,14 @@ class FayroozCaptureService : Service() {
     private fun processUtteranceAsync(pcm16: ShortArray, sampleRateHz: Int, acousticEvent: AudioEventType) {
         scope.launch {
             val prefs = currentPrefs
+            val apiKey = repository.getDecryptedGeminiKey()
+            if (apiKey.isBlank()) {
+                SessionRuntimeBus.updateStatus(
+                    SessionStatus.ERROR,
+                    "أضف مفتاح Gemini API أولاً من أعلى الرئيسية أو شاشة المحركات."
+                )
+                return@launch
+            }
             val glossary = runCatching { repository.glossary.first() }.getOrDefault(emptyList())
             val decision = engineManager.selectEngines(
                 settings = prefs.engines,
@@ -308,18 +312,21 @@ class FayroozCaptureService : Service() {
                 isOnline = true,
                 isLowEndDevice = false,
                 preferFreeOnly = false,
-                availableApiKeyProviders = emptySet()
+                availableApiKeyProviders = setOf(com.example.core.model.ProviderCatalog.GEMINI_KEY_ID)
             )
-            performanceTracker.setActiveEngineLabel("${decision.asrProvider.name.substringBefore(" ")} / ${decision.translationProvider.name.substringBefore(" ")}")
+            performanceTracker.setActiveEngineLabel("${decision.asrProvider.name} / ${decision.translationProvider.name}")
 
             val sentBytes = (pcm16.size * 2).toLong()
             try {
                 val res = geminiEngine.transcribeAndTranslatePcm(
+                    apiKey = apiKey,
                     pcm16 = pcm16,
                     sampleRateHz = sampleRateHz,
                     languageSettings = prefs.language,
                     glossary = glossary,
-                    recentContext = recentContext.toList()
+                    recentContext = recentContext.toList(),
+                    primaryModelId = decision.asrProvider.id,
+                    fallbackModelId = prefs.engines.fallbackAsrId
                 )
                 performanceTracker.recordAsr(res.latencyMs / 2, sentBytes)
                 if (res.translatedArabic.isBlank()) {

@@ -1,361 +1,145 @@
 package com.example.core.model
 
 /**
- * Unified extensible catalog of AI, ASR, Translation, Dubbing (TTS), VAD, and Audio Event engines.
- * Free vs Paid status is kept explicitly transparent (having an API key ≠ free!).
+ * Gemini-only direct REST API catalog (personal BYOK key) plus built-in local DSP/event modules.
+ * Defaults to the latest fast Gemini 4 generation model (`gemini-4-hydrogen`) for ASR & Translation,
+ * with `gemini-helium` as fast refresh fallback, and dedicated neural TTS (`gemini-3.8-flash-tts`)
+ * for native audio output.
  */
 object ProviderCatalog {
 
+    const val GEMINI_KEY_ID = "gemini_api"
+    const val GEMINI_API_KEY_URL = "https://aistudio.google.com/app/apikey"
+
+    const val DEFAULT_ASR_MODEL = "gemini-4-hydrogen"
+    const val DEFAULT_ASR_FALLBACK_MODEL = "gemini-helium"
+    const val DEFAULT_TRANSLATION_MODEL = "gemini-4-hydrogen"
+    const val DEFAULT_TRANSLATION_FALLBACK_MODEL = "gemini-helium"
+    const val DEFAULT_TTS_MODEL = "gemini-3.8-flash-tts"
+    const val DEFAULT_TTS_FALLBACK_MODEL = "gemini-3.8-flash-lite-tts"
+
+    val geminiVoices: List<GeminiVoiceDescriptor> = listOf(
+        GeminiVoiceDescriptor("Kore", "كوري (متوازن وواضح)", "ناعم وطبيعي"),
+        GeminiVoiceDescriptor("Zephyr", "زفير (مشرق)", "حيوي وسلس"),
+        GeminiVoiceDescriptor("Puck", "باك (نشط)", "سريع ومرح"),
+        GeminiVoiceDescriptor("Charon", "شارون (عميق)", "هادئ ورزين"),
+        GeminiVoiceDescriptor("Fenrir", "فنرير (قوي)", "درامي وحازم"),
+        GeminiVoiceDescriptor("Aoede", "أويدي (معبّر)", "دافئ وواضح"),
+        GeminiVoiceDescriptor("Leda", "ليدا (هادئ)", "لطيف ومريح"),
+        GeminiVoiceDescriptor("Orus", "أوروس (رسمي)", "وثائقي متزن")
+    )
+
     val providers: List<ProviderDescriptor> = listOf(
-        // --- Google / Firebase AI Logic ---
         ProviderDescriptor(
-            id = "gemini_live",
-            name = "Gemini Live API (gemini-4-live)",
-            vendor = "Google / Firebase AI Logic",
+            id = "gemini-4-hydrogen",
+            name = "Gemini 4 Hydrogen (الافتراضي)",
+            vendor = "Google Gemini API — جيل Gemini 4",
             roles = setOf(EngineRole.ASR, EngineRole.TRANSLATION),
             pricingTier = PricingTier.FREE_TIER_LIMITED,
-            freeQuotaAr = "حصة مجانية محدودة المعدل (قد تُراجع الصوتيات)",
-            paidRateAr = "صوت إدخال ~$0.005/د (~$3/1M توكن) • صوت إخراج ~$0.018/د",
-            requiresApiKey = false,
+            freeQuotaAr = "الخيار الافتراضي — يدعم الحصة المجانية في AI Studio",
+            paidRateAr = "حسب استهلاك حسابك في AI Studio / Cloud",
+            requiresApiKey = true,
+            supportsStreaming = true,
+            supportsDiarization = true,
+            supportsArabicDialects = true,
+            location = ProcessingLocation.GEMINI_DIRECT_BYOK,
+            latencyScore = 95,
+            accuracyScore = 98,
+            lowEndDeviceFriendly = true,
+            notesAr = "أحدث موديل سريع من جيل Gemini 4 للترجمة الفورية والتعرف الصوتي بـ 20 لهجة عربية."
+        ),
+        ProviderDescriptor(
+            id = "gemini-helium",
+            name = "Gemini Helium (Gemini 4 السريع)",
+            vendor = "Google Gemini API — جيل Gemini 4",
+            roles = setOf(EngineRole.ASR, EngineRole.TRANSLATION),
+            pricingTier = PricingTier.FREE_TIER_LIMITED,
+            freeQuotaAr = "الاحتياطي السريع من جيل Gemini 4 للأحمال العالية",
+            paidRateAr = "اقتصادي ومخصص للاستجابة السريعة",
+            requiresApiKey = true,
+            supportsStreaming = true,
+            supportsDiarization = true,
+            supportsArabicDialects = true,
+            location = ProcessingLocation.GEMINI_DIRECT_BYOK,
+            latencyScore = 97,
+            accuracyScore = 96,
+            lowEndDeviceFriendly = true,
+            notesAr = "نسخة محدثة سريعة من Gemini 4 Hydrogen مثالية للترجمة المتواصلة بأقل تأخير."
+        ),
+        ProviderDescriptor(
+            id = "gemini-3.8-flash",
+            name = "Gemini 3.8 Flash",
+            vendor = "Google Gemini API (مباشر)",
+            roles = setOf(EngineRole.ASR, EngineRole.TRANSLATION),
+            pricingTier = PricingTier.FREE_TIER_LIMITED,
+            freeQuotaAr = "بديل متوافق في حال عدم تفعيل Gemini 4 على المفتاح",
+            paidRateAr = "اقتصادي ومتوازن للجلسات الطويلة",
+            requiresApiKey = true,
+            supportsStreaming = true,
+            supportsDiarization = true,
+            supportsArabicDialects = true,
+            location = ProcessingLocation.GEMINI_DIRECT_BYOK,
+            latencyScore = 94,
+            accuracyScore = 94,
+            lowEndDeviceFriendly = true,
+            notesAr = "بديل متوازن ومستقر بين سرعة الاستجابة ودقة الترجمة."
+        ),
+        ProviderDescriptor(
+            id = "gemini-3.5-flash-lite",
+            name = "Gemini 3.5 Flash-Lite",
+            vendor = "Google Gemini API (مباشر)",
+            roles = setOf(EngineRole.ASR, EngineRole.TRANSLATION),
+            pricingTier = PricingTier.FREE_TIER_LIMITED,
+            freeQuotaAr = "بديل خفيف وسريع جداً ومناسب للحصص المجانية",
+            paidRateAr = "الأقل تكلفة عند الترقية",
+            requiresApiKey = true,
             supportsStreaming = true,
             supportsDiarization = false,
             supportsArabicDialects = true,
-            location = ProcessingLocation.CLOUD_FIREBASE,
-            latencyScore = 94,
-            accuracyScore = 93,
+            location = ProcessingLocation.GEMINI_DIRECT_BYOK,
+            latencyScore = 98,
+            accuracyScore = 89,
             lowEndDeviceFriendly = true,
-            notesAr = "بث WebSocket ثنائي الاتجاه; يُفضّل ضغط أو تدوير السياق في الجلسات الطويلة."
+            notesAr = "أعلى سرعة وأقل استهلاك للحصة للكلام السريع وأقل تأخير."
         ),
         ProviderDescriptor(
-            id = "gemini_transcribe_live",
-            name = "Gemini Transcribe Live 1",
-            vendor = "Google AI (BYOK)",
-            roles = setOf(EngineRole.ASR),
-            pricingTier = PricingTier.PAID_REQUIRED,
-            freeQuotaAr = "حصة تجريبية محدودة عبر AI Studio فقط",
-            paidRateAr = "إدخال صوت ~$0.0064/د (~$2.50/1M) • إخراج نص ~$15/1M توكن",
-            requiresApiKey = true,
-            supportsStreaming = true,
-            supportsDiarization = true,
-            supportsArabicDialects = true,
-            location = ProcessingLocation.CLOUD_BYOK,
-            latencyScore = 95,
-            accuracyScore = 95,
-            lowEndDeviceFriendly = true,
-            notesAr = "مخصص للتعرف الصوتي الصافي بالبث المباشر دون تكلفة توليد صوت."
-        ),
-        ProviderDescriptor(
-            id = "gemini_hydrogen",
-            name = "Gemini Hydrogen (gemini-4-hydrogen)",
-            vendor = "Google / Firebase AI Logic",
-            roles = setOf(EngineRole.TRANSLATION),
-            pricingTier = PricingTier.FREE_TIER_LIMITED,
-            freeQuotaAr = "مشمول عبر Firebase AI Logic (لا يتطلب مفتاحاً أو فوترة)",
-            paidRateAr = "حسب استهلاك التوكن في حال الترقية",
-            requiresApiKey = false,
-            supportsStreaming = true,
-            supportsArabicDialects = true,
-            location = ProcessingLocation.CLOUD_FIREBASE,
-            latencyScore = 89,
-            accuracyScore = 97,
-            lowEndDeviceFriendly = true,
-            notesAr = "الأفضل لفهم السياق والـ 20 لهجة عربية والقواميس الشخصية (ThinkingLevel.LOW)."
-        ),
-        ProviderDescriptor(
-            id = "gemini_flash_lite",
-            name = "Gemini Flash-Lite (gemini-3.5-flash-lite)",
-            vendor = "Google / Firebase AI Logic",
-            roles = setOf(EngineRole.TRANSLATION),
-            pricingTier = PricingTier.FREE_TIER_LIMITED,
-            freeQuotaAr = "مشمول عبر Firebase AI Logic (المحرك الاحتياطي السريع)",
-            paidRateAr = "اقتصادي جداً عند الترقية",
-            requiresApiKey = false,
-            supportsStreaming = true,
-            supportsArabicDialects = true,
-            location = ProcessingLocation.CLOUD_FIREBASE,
-            latencyScore = 97,
-            accuracyScore = 88,
-            lowEndDeviceFriendly = true,
-            notesAr = "استجابة فائقة السرعة (ThinkingLevel.MINIMAL) ومثالي للوضع التلقائي والاحتياطي."
-        ),
-        ProviderDescriptor(
-            id = "gemini_tts",
-            name = "Gemini 3.1 Flash TTS",
-            vendor = "Google / Firebase AI Logic",
+            id = "gemini-3.8-flash-tts",
+            name = "Gemini 3.8 Flash TTS (دبلجة افتراضية)",
+            vendor = "Google Gemini API (مباشر)",
             roles = setOf(EngineRole.DUBBING),
             pricingTier = PricingTier.FREE_TIER_LIMITED,
-            freeQuotaAr = "لا يتطلب فوترة على الحصة الافتراضية",
-            paidRateAr = "نص ~$0.50/1M توكن • صوت إخراج ~$6–$9/1M توكن",
-            requiresApiKey = false,
-            supportsStreaming = true,
-            supportsArabicDialects = true,
-            location = ProcessingLocation.CLOUD_FIREBASE,
-            latencyScore = 88,
-            accuracyScore = 92,
-            lowEndDeviceFriendly = true,
-            notesAr = "دبلجة عصبية طبيعية من النص المترجم فقط."
-        ),
-
-        // --- OpenAI (BYOK) ---
-        ProviderDescriptor(
-            id = "openai_live_transcribe",
-            name = "OpenAI Live Transcribe (gpt-live-transcribe)",
-            vendor = "OpenAI (BYOK)",
-            roles = setOf(EngineRole.ASR),
-            pricingTier = PricingTier.PAID_REQUIRED,
-            freeQuotaAr = "لا توجد حصة مجانية دائمة (امتلاك مفتاح لا يعني مجانياً)",
-            paidRateAr = "~$0.017/دقيقة (~$1.02/ساعة)",
-            requiresApiKey = true,
-            supportsStreaming = true,
-            supportsArabicDialects = true,
-            location = ProcessingLocation.CLOUD_BYOK,
-            latencyScore = 91,
-            accuracyScore = 95,
-            lowEndDeviceFriendly = true,
-            notesAr = "يتحكم بتأخير البث (minimal/low/medium/high) ويستبدل whisper-1 القديم."
-        ),
-        ProviderDescriptor(
-            id = "openai_realtime_translate",
-            name = "OpenAI Realtime Translate",
-            vendor = "OpenAI (BYOK)",
-            roles = setOf(EngineRole.ASR, EngineRole.TRANSLATION),
-            pricingTier = PricingTier.PAID_REQUIRED,
-            freeQuotaAr = "مدفوع بالكامل منذ الدقيقة الأولى",
-            paidRateAr = "~$0.034/دقيقة (~$2.04/ساعة)",
-            requiresApiKey = true,
-            supportsStreaming = true,
-            supportsArabicDialects = true,
-            location = ProcessingLocation.CLOUD_BYOK,
-            latencyScore = 92,
-            accuracyScore = 93,
-            lowEndDeviceFriendly = true,
-            notesAr = "ترجمة صوتية لحظية عبر بروتوكول Realtime."
-        ),
-        ProviderDescriptor(
-            id = "openai_tts",
-            name = "OpenAI TTS (tts-1 / tts-1-hd)",
-            vendor = "OpenAI (BYOK)",
-            roles = setOf(EngineRole.DUBBING),
-            pricingTier = PricingTier.PAID_REQUIRED,
-            freeQuotaAr = "مدفوع بالكامل",
-            paidRateAr = "$15/1M حرف (قياسي) • $30/1M حرف (HD)",
+            freeQuotaAr = "موديل إخراج الصوت المخصص بمفتاح Gemini الشخصي",
+            paidRateAr = "حسب استهلاك التوكن الصوتي في حسابك",
             requiresApiKey = true,
             supportsStreaming = false,
-            supportsArabicDialects = false,
-            location = ProcessingLocation.CLOUD_BYOK,
-            latencyScore = 82,
+            supportsArabicDialects = true,
+            location = ProcessingLocation.GEMINI_DIRECT_BYOK,
+            latencyScore = 91,
+            accuracyScore = 96,
+            lowEndDeviceFriendly = true,
+            notesAr = "موديل توليد الصوت العصبي المخصص (Gemini 4 Hydrogen لا يُخرج صوتاً خاماً عبر REST)."
+        ),
+        ProviderDescriptor(
+            id = "gemini-3.8-flash-lite-tts",
+            name = "Gemini 3.8 Flash-Lite TTS",
+            vendor = "Google Gemini API (مباشر)",
+            roles = setOf(EngineRole.DUBBING),
+            pricingTier = PricingTier.FREE_TIER_LIMITED,
+            freeQuotaAr = "بديل دبلجة سريع واقتصادي بمفتاح Gemini الشخصي",
+            paidRateAr = "اقتصادي للجلسات الطويلة",
+            requiresApiKey = true,
+            supportsStreaming = false,
+            supportsArabicDialects = true,
+            location = ProcessingLocation.GEMINI_DIRECT_BYOK,
+            latencyScore = 96,
             accuracyScore = 90,
             lowEndDeviceFriendly = true,
-            notesAr = "جيد للفصحى، ومحدود نسبياً في اللهجات العامية."
-        ),
-
-        // --- Cloud Streaming Specialists (BYOK) ---
-        ProviderDescriptor(
-            id = "deepgram_nova3",
-            name = "Deepgram Nova-3 Streaming",
-            vendor = "Deepgram (BYOK)",
-            roles = setOf(EngineRole.ASR),
-            pricingTier = PricingTier.FREE_CREDIT,
-            freeQuotaAr = "رصيد مجاني $200 لا ينتهي (بدون بطاقة)",
-            paidRateAr = "~$0.0077–$0.0092/د (~$0.46–$0.55/ساعة)",
-            requiresApiKey = true,
-            supportsStreaming = true,
-            supportsDiarization = true,
-            supportsArabicDialects = true,
-            location = ProcessingLocation.CLOUD_BYOK,
-            latencyScore = 96,
-            accuracyScore = 93,
-            lowEndDeviceFriendly = true,
-            notesAr = "أحد أسرع محركات WebSocket للتعرف الصوتي وتعدد اللغات."
-        ),
-        ProviderDescriptor(
-            id = "assemblyai_streaming",
-            name = "AssemblyAI Universal Streaming",
-            vendor = "AssemblyAI (BYOK)",
-            roles = setOf(EngineRole.ASR),
-            pricingTier = PricingTier.FREE_CREDIT,
-            freeQuotaAr = "رصيد مجاني $50 (بدون بطاقة)",
-            paidRateAr = "~$0.15/ساعة (أساسي) • ~$0.45/ساعة (Pro)",
-            requiresApiKey = true,
-            supportsStreaming = true,
-            supportsDiarization = true,
-            supportsArabicDialects = false,
-            location = ProcessingLocation.CLOUD_BYOK,
-            latencyScore = 90,
-            accuracyScore = 92,
-            lowEndDeviceFriendly = true,
-            notesAr = "اقتصادي للبث الحي ويدعم تمييز المتحدثين."
-        ),
-        ProviderDescriptor(
-            id = "groq_whisper_turbo",
-            name = "Groq Whisper Large v3 Turbo",
-            vendor = "Groq (BYOK)",
-            roles = setOf(EngineRole.ASR),
-            pricingTier = PricingTier.FREE_TIER_LIMITED,
-            freeQuotaAr = "حصة دائمة مجانية: 100 طلب/يوم (حد أقصى ساعتين/يوم)",
-            paidRateAr = "~$0.04/ساعة (Turbo) • ~$0.11/ساعة (Large v3)",
-            requiresApiKey = true,
-            supportsStreaming = false,
-            supportsArabicDialects = true,
-            location = ProcessingLocation.CLOUD_BYOK,
-            latencyScore = 84,
-            accuracyScore = 94,
-            lowEndDeviceFriendly = true,
-            notesAr = "REST سريع بالدفعات مع VAD وليس بث WebSocket مستمراً."
-        ),
-
-        // --- Cloud TTS Specialists (BYOK) ---
-        ProviderDescriptor(
-            id = "azure_speech_tts",
-            name = "Azure AI Speech Neural TTS",
-            vendor = "Microsoft Azure (BYOK)",
-            roles = setOf(EngineRole.DUBBING),
-            pricingTier = PricingTier.FREE_TIER_LIMITED,
-            freeQuotaAr = "حصة دائمة مجانية F0: 500,000 حرف/شهر",
-            paidRateAr = "~$15/1M حرف (Standard Neural)",
-            requiresApiKey = true,
-            requiresEndpoint = true,
-            defaultEndpoint = "https://eastus.tts.speech.microsoft.com",
-            supportsStreaming = true,
-            supportsArabicDialects = true,
-            location = ProcessingLocation.CLOUD_BYOK,
-            latencyScore = 88,
-            accuracyScore = 94,
-            lowEndDeviceFriendly = true,
-            notesAr = "دعم ممتاز لأصوات عربية متعددة واللهجات المصرية والخليجية والشامية."
-        ),
-        ProviderDescriptor(
-            id = "elevenlabs_tts",
-            name = "ElevenLabs Multilingual Dubbing",
-            vendor = "ElevenLabs (BYOK)",
-            roles = setOf(EngineRole.DUBBING),
-            pricingTier = PricingTier.FREE_TIER_LIMITED,
-            freeQuotaAr = "10,000 رصيد/شهر (~10 د، غير تجاري)",
-            paidRateAr = "Starter $6/شهر • Creator $22/شهر",
-            requiresApiKey = true,
-            supportsStreaming = true,
-            supportsArabicDialects = true,
-            location = ProcessingLocation.CLOUD_BYOK,
-            latencyScore = 83,
-            accuracyScore = 97,
-            lowEndDeviceFriendly = true,
-            notesAr = "أعلى جودة تعبيرية للدبلجة الدرامية والأفلام."
-        ),
-
-        // --- Open-Source / Local / Self-Hosted ---
-        ProviderDescriptor(
-            id = "android_tts",
-            name = "Android System TextToSpeech",
-            vendor = "محلي (الجهاز / فصيح / ناطق)",
-            roles = setOf(EngineRole.DUBBING),
-            pricingTier = PricingTier.FREE_LOCAL,
-            freeQuotaAr = "مجاني بالكامل 100% دون إنترنت",
-            paidRateAr = "مجاني",
-            requiresApiKey = false,
-            supportsStreaming = false,
-            supportsArabicDialects = false,
-            location = ProcessingLocation.ON_DEVICE,
-            latencyScore = 95,
-            accuracyScore = 76,
-            lowEndDeviceFriendly = true,
-            notesAr = "يدعم أي محرك TTS مثبت على الجهاز (Google, فصيح/RHVoice, ناطق)."
-        ),
-        ProviderDescriptor(
-            id = "sherpa_zipformer",
-            name = "Sherpa-ONNX (Zipformer Streaming)",
-            vendor = "k2-fsa مفتوح المصدر",
-            roles = setOf(EngineRole.ASR),
-            pricingTier = PricingTier.FREE_LOCAL,
-            freeQuotaAr = "مجاني مفتوح المصدر (يتطلب تحميل أوزان ~40–85MB)",
-            paidRateAr = "مجاني",
-            requiresApiKey = false,
-            requiresEndpoint = true,
-            supportsStreaming = true,
-            supportsArabicDialects = false,
-            location = ProcessingLocation.ON_DEVICE,
-            latencyScore = 96,
-            accuracyScore = 78,
-            lowEndDeviceFriendly = true,
-            notesAr = "بث محلي فائق السرعة (<100–200ms) عند توفر حزمة الأوزان أو خادم محلي."
-        ),
-        ProviderDescriptor(
-            id = "vosk_local",
-            name = "Vosk Offline ASR",
-            vendor = "Alpha Cephei مفتوح المصدر",
-            roles = setOf(EngineRole.ASR),
-            pricingTier = PricingTier.FREE_LOCAL,
-            freeQuotaAr = "مجاني مفتوح المصدر (حجم ~40–50MB للغة)",
-            paidRateAr = "مجاني",
-            requiresApiKey = false,
-            requiresEndpoint = true,
-            supportsStreaming = true,
-            supportsArabicDialects = false,
-            location = ProcessingLocation.ON_DEVICE,
-            latencyScore = 92,
-            accuracyScore = 68,
-            lowEndDeviceFriendly = true,
-            notesAr = "خفيف للأجهزة الضعيفة، أعلى خطأً في الضوضاء واللهجات."
-        ),
-        ProviderDescriptor(
-            id = "whisper_livekit",
-            name = "WhisperLiveKit + SimulStreaming",
-            vendor = "مفتوح المصدر (خادمك الخاص)",
-            roles = setOf(EngineRole.ASR),
-            pricingTier = PricingTier.FREE_LOCAL,
-            freeQuotaAr = "البرنامج مجاني (التشغيل يحتاج خادمك الخاص)",
-            paidRateAr = "تكلفة الاستضافة فقط إن وُجدت",
-            requiresApiKey = false,
-            requiresEndpoint = true,
-            defaultEndpoint = "wss://your-server.example/asr",
-            supportsStreaming = true,
-            supportsDiarization = true,
-            supportsArabicDialects = true,
-            location = ProcessingLocation.SELF_HOSTED,
-            latencyScore = 82,
-            accuracyScore = 94,
-            lowEndDeviceFriendly = true,
-            notesAr = "يدمج Faster-Whisper مع SimulStreaming عبر WebSocket لتقليل تأخير Whisper."
-        ),
-        ProviderDescriptor(
-            id = "parakeet_self_hosted",
-            name = "NVIDIA NeMo Parakeet (TDT)",
-            vendor = "NVIDIA مفتوح المصدر",
-            roles = setOf(EngineRole.ASR),
-            pricingTier = PricingTier.FREE_LOCAL,
-            freeQuotaAr = "مفتوح المصدر (خادم خاص أو حزمة chunked)",
-            paidRateAr = "تكلفة الخادم فقط إن وُجدت",
-            requiresApiKey = false,
-            requiresEndpoint = true,
-            defaultEndpoint = "wss://your-server.example/parakeet",
-            supportsStreaming = false,
-            supportsArabicDialects = false,
-            location = ProcessingLocation.SELF_HOSTED,
-            latencyScore = 79,
-            accuracyScore = 96,
-            lowEndDeviceFriendly = false,
-            notesAr = "دقة فائقة للإنجليزية أساساً، ثقيل للهواتف الضعيفة محلياً."
-        ),
-        ProviderDescriptor(
-            id = "local_glossary_fallback",
-            name = "الترجمة المحلية بالقاموس والذاكرة",
-            vendor = "محلي داخل Fayrooz AI",
-            roles = setOf(EngineRole.TRANSLATION),
-            pricingTier = PricingTier.FREE_LOCAL,
-            freeQuotaAr = "مجاني 100% دون إنترنت",
-            paidRateAr = "مجاني",
-            requiresApiKey = false,
-            supportsStreaming = true,
-            supportsArabicDialects = false,
-            location = ProcessingLocation.ON_DEVICE,
-            latencyScore = 99,
-            accuracyScore = 48,
-            lowEndDeviceFriendly = true,
-            notesAr = "احتياطي عند انقطاع الشبكة: يطابق القاموس الشخصي وكاش الترجمات المتكررة."
+            notesAr = "المحرك الاحتياطي السريع للدبلجة الصوتية الفورية."
         ),
         ProviderDescriptor(
             id = "silero_vad_dsp",
-            name = "Fayrooz DSP + Adaptive VAD (Silero Profile)",
-            vendor = "محلي مدمج",
+            name = "Fayrooz DSP + Adaptive VAD",
+            vendor = "معالجة محلية مدمجة",
             roles = setOf(EngineRole.VAD),
             pricingTier = PricingTier.FREE_LOCAL,
             freeQuotaAr = "مجاني ومدمج داخل التطبيق",
@@ -370,8 +154,8 @@ object ProviderCatalog {
         ),
         ProviderDescriptor(
             id = "yamnet_events",
-            name = "Audio Event Detector (YAMNet Ready)",
-            vendor = "MediaPipe / محلي مدمج",
+            name = "Acoustic Event Detector",
+            vendor = "معالجة محلية مدمجة",
             roles = setOf(EngineRole.AUDIO_EVENTS),
             pricingTier = PricingTier.FREE_LOCAL,
             freeQuotaAr = "مجاني ومدمج محلياً",
@@ -380,13 +164,39 @@ object ProviderCatalog {
             supportsStreaming = true,
             location = ProcessingLocation.ON_DEVICE,
             latencyScore = 93,
-            accuracyScore = 80,
+            accuracyScore = 82,
             lowEndDeviceFriendly = true,
-            notesAr = "يميز الصمت/الضحك/الصراخ/الموسيقى؛ يدعم توصيل yamnet.tflite مستقبلاً."
+            notesAr = "يميز الصمت والضحك والصراخ والموسيقى والمؤثرات الصوتية."
         )
     )
 
     fun findById(id: String): ProviderDescriptor? = providers.firstOrNull { it.id == id }
+
+    /**
+     * Returns catalog descriptor or builds a dynamic descriptor for any custom / API-fetched model ID.
+     */
+    fun findOrCustom(id: String, role: EngineRole): ProviderDescriptor {
+        findById(id)?.let { return it }
+        val cleanId = id.trim().removePrefix("models/")
+        return ProviderDescriptor(
+            id = cleanId,
+            name = "$cleanId (مخصّص)",
+            vendor = "Google Gemini API — حسابك الشخصي",
+            roles = setOf(role),
+            pricingTier = PricingTier.FREE_TIER_LIMITED,
+            freeQuotaAr = "تم اختياره يدوياً أو جلبه من قائمة موديلات حسابك",
+            paidRateAr = "حسب باقة حسابك في Google AI Studio",
+            requiresApiKey = true,
+            supportsStreaming = role != EngineRole.DUBBING,
+            supportsDiarization = role != EngineRole.DUBBING,
+            supportsArabicDialects = true,
+            location = ProcessingLocation.GEMINI_DIRECT_BYOK,
+            latencyScore = 92,
+            accuracyScore = 92,
+            lowEndDeviceFriendly = true,
+            notesAr = "موديل مخصص تم تحديده من قائمة الحساب أو بالإدخال اليدوي."
+        )
+    }
 
     fun byRole(role: EngineRole): List<ProviderDescriptor> =
         providers.filter { role in it.roles }

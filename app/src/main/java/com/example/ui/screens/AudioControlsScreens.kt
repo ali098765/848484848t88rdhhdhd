@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.model.DubbingMode
+import com.example.core.model.ProviderCatalog
 import com.example.ui.components.GlassCard
 import com.example.ui.components.MetricChip
 import com.example.ui.components.SectionHeader
@@ -62,8 +63,6 @@ import kotlin.math.roundToInt
 @Composable
 fun AudioControlsScreen(vm: FayroozViewModel) {
     val prefs by vm.preferences.collectAsStateWithLifecycle()
-    val voices by vm.availableVoices.collectAsStateWithLifecycle()
-    val ttsEngines by vm.installedTtsEngines.collectAsStateWithLifecycle()
     val ttsStatus by vm.ttsStatusText.collectAsStateWithLifecycle()
 
     var activeTab by remember { mutableStateOf("dsp") } // dsp, chunk_queue, dubbing
@@ -299,28 +298,30 @@ fun AudioControlsScreen(vm: FayroozViewModel) {
                         LabeledSlider("صلاحية جملة الدبلجة (TTL): ${d.maxSegmentTtlMs / 1000} ثوانٍ", d.maxSegmentTtlMs.toFloat(), 2000f..12000f, true, "إلغاء الجمل القديمة التي لم تعد متزامنة") {
                             vm.updateDubbing(d.copy(maxSegmentTtlMs = it.toLong()))
                         }
-                        if (ttsEngines.isNotEmpty()) {
-                            Text("محركات TTS المثبتة على الجهاز (مثل Google / فصيح / ناطق):", style = MaterialTheme.typography.labelLarge, color = CyanNeon)
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                ttsEngines.forEach { (pkg, label) ->
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = { vm.switchLocalTtsEngine(pkg) },
-                                        label = { Text(label.ifBlank { pkg.substringAfterLast('.') }) }
-                                    )
-                                }
+                        Text(
+                            text = "نموذج الدبلجة النشط: ${d.ttsProviderId}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = SkyElectric
+                        )
+                        Text("أصوات Gemini TTS العربية:", style = MaterialTheme.typography.labelLarge, color = CyanNeon)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ProviderCatalog.geminiVoices.forEach { v ->
+                                FilterChip(
+                                    selected = d.selectedVoiceName == v.id,
+                                    onClick = { vm.updateDubbing(d.copy(selectedVoiceName = v.id)) },
+                                    label = { Text(v.labelAr) },
+                                    modifier = Modifier.testTag("gemini_voice_${v.id}")
+                                )
                             }
                         }
-                        if (voices.isNotEmpty()) {
-                            Text("الأصوات العربية المتوفرة:", style = MaterialTheme.typography.labelLarge, color = CyanNeon)
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                voices.forEach { v ->
-                                    FilterChip(
-                                        selected = d.selectedVoiceName == v.name,
-                                        onClick = { vm.updateDubbing(d.copy(selectedVoiceName = v.name)) },
-                                        label = { Text("${v.labelAr}${if (v.isOffline) " (محلي)" else ""}") }
-                                    )
-                                }
+                        Text("أسلوب النبرة الصوتية:", style = MaterialTheme.typography.labelLarge, color = CyanNeon)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("طبيعي", "هادئ", "حماسي", "إخباري", "درامي").forEach { tone ->
+                                FilterChip(
+                                    selected = d.toneStyle == tone,
+                                    onClick = { vm.updateDubbing(d.copy(toneStyle = tone)) },
+                                    label = { Text(tone) }
+                                )
                             }
                         }
                     }

@@ -36,7 +36,7 @@ class PerformanceTracker {
     @Volatile private var audioLevelRms = 0f
     @Volatile private var isSpeechDetected = false
     @Volatile private var currentEvent = AudioEventType.SILENCE
-    @Volatile private var activeEngineLabel = "Gemini Hydrogen / Live"
+    @Volatile private var activeEngineLabel = "Gemini API المباشر"
 
     fun resetSession() {
         synchronized(lock) { endToEndSamples.clear() }

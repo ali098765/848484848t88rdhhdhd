@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Translate
@@ -60,8 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.core.security.configureAppCheck
-import com.example.ui.screens.ApiKeysScreen
 import com.example.ui.screens.AudioControlsScreen
 import com.example.ui.screens.DiagnosticsAndMoreScreen
 import com.example.ui.screens.EnginesScreen
@@ -77,12 +74,7 @@ import com.example.ui.viewmodel.FayroozViewModel
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // STEP 1 (MANDATORY): Configure Firebase App Check with launch Intent BEFORE any UI/ViewModels
-        configureAppCheck(this, intent)
-
         enableEdgeToEdge()
-
         setContent {
             FayroozTheme {
                 FayroozAppRoot()
@@ -120,7 +112,6 @@ fun FayroozAppRoot(vm: FayroozViewModel = viewModel()) {
         }
     }
 
-    // Back handler returns secondary screens to Home cleanly
     BackHandler(enabled = currentRoute != "home") {
         currentRoute = "home"
     }
@@ -201,6 +192,9 @@ fun FayroozAppRoot(vm: FayroozViewModel = viewModel()) {
                 diagnosticsTab = "perf"
                 currentRoute = "diagnostics"
             }
+            "keys" -> {
+                currentRoute = "engines"
+            }
             else -> currentRoute = route
         }
     }
@@ -221,7 +215,6 @@ fun FayroozAppRoot(vm: FayroozViewModel = viewModel()) {
                     ) {
                         primaryDestinations.forEach { dest ->
                             val selected = currentRoute == dest.route ||
-                                (dest.route == "engines" && currentRoute == "keys") ||
                                 (dest.route == "audio" && currentRoute == "overlay")
                             NavigationBarItem(
                                 selected = selected,
@@ -261,12 +254,6 @@ fun FayroozAppRoot(vm: FayroozViewModel = viewModel()) {
                                 label = { Text(dest.label) }
                             )
                         }
-                        NavigationRailItem(
-                            selected = currentRoute == "keys",
-                            onClick = { navigate("keys") },
-                            icon = { Icon(Icons.Rounded.Key, contentDescription = "المفاتيح") },
-                            label = { Text("المفاتيح") }
-                        )
                     }
                 }
 
@@ -284,7 +271,6 @@ fun FayroozAppRoot(vm: FayroozViewModel = viewModel()) {
                                 onNavigate = ::navigate
                             )
                             "engines" -> EnginesScreen(vm)
-                            "keys" -> ApiKeysScreen(vm)
                             "dialects" -> LanguageDialectsScreen(vm)
                             "audio" -> AudioControlsScreen(vm)
                             "overlay" -> OverlaySettingsScreen(vm, ::openOverlayAndShow)

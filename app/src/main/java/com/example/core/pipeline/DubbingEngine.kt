@@ -1,17 +1,26 @@
 package com.example.core.pipeline
 
-import android.content.Context
-import android.os.Bundle
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
-import android.speech.tts.Voice
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.util.Log
 import com.example.core.model.DubbingMode
 import com.example.core.model.DubbingSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.ArrayDeque
-import java.util.Locale
+
+private const val TAG = "GeminiDubbingEngine"
 
 data class DubbingQueueItem(
     val segmentId: String,
@@ -20,13 +29,6 @@ data class DubbingQueueItem(
     val speakerLabel: String?,
     val createdAtMs: Long,
     val expiresAtMs: Long
-)
-
-data class TtsVoiceInfo(
-    val name: String,
-    val localeTag: String,
-    val labelAr: String,
-    val isOffline: Boolean
 )
 
 /**
@@ -56,17 +58,15 @@ class DubbingQueueController(
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
         if (settings.mode != DubbingMode.SUBTITLE_AND_DUBBING || settings.muted) return false
-        if (isPartial) return false // Speak only stabilized translated text!
+        if (isPartial) return false
         val clean = translatedArabicText.trim()
         if (clean.isEmpty()) return false
         if (duplicateDetector.isDuplicate(clean, nowMs)) return false
 
         synchronized(lock) {
-            // Cancel older queued copy for the same segmentId if updated
             val removed = queue.removeAll { it.segmentId == segmentId }
             if (removed) cancelledStaleCount++
 
-            // Purge expired stale entries
             val before = queue.size
             queue.removeAll { nowMs > it.expiresAtMs }
             cancelledStaleCount += (before - queue.size).coerceAtLeast(0)
@@ -81,7 +81,6 @@ class DubbingQueueController(
                     expiresAtMs = nowMs + settings.maxSegmentTtlMs.coerceAtLeast(1500L)
                 )
             )
-            // Keep maximum 3 pending lines so dubbing never lags minutes behind video
             while (queue.size > 3) {
                 queue.removeFirst()
                 cancelledStaleCount++
@@ -111,105 +110,40 @@ class DubbingQueueController(
 }
 
 /**
- * Real Android TextToSpeech dubbing engine reading strictly translated Arabic text.
- * Supports third-party installed Arabic engines (e.g., Google TTS, Faseeh/RHVoice, Natiq).
+ * Gemini-only neural dubbing engine calling Gemini TTS REST API directly with the user's
+ * encrypted BYOK key and playing decoded PCM16 audio via Android AudioTrack.
  */
-class AndroidDubbingEngine(context: Context) {
-    private val appContext = context.applicationContext
-    private var tts: TextToSpeech? = null
+class GeminiDubbingEngine(
+    private val geminiEngine: GeminiAiEngine,
+    private val apiKeyProvider: suspend () -> String
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queueController = DubbingQueueController()
 
     @Volatile
     private var currentSettings: DubbingSettings = DubbingSettings()
 
     @Volatile
-    private var isReady: Boolean = false
+    private var fallbackModelId: String = "gemini-3.8-flash-lite-tts"
 
     @Volatile
-    private var isSpeaking: Boolean = false
+    private var activeTrack: AudioTrack? = null
 
-    private val _availableVoices = MutableStateFlow<List<TtsVoiceInfo>>(emptyList())
-    val availableVoices: StateFlow<List<TtsVoiceInfo>> = _availableVoices.asStateFlow()
+    private var playbackJob: Job? = null
 
-    private val _statusText = MutableStateFlow("جارٍ تهيئة محرك الدبلجة المحلي...")
+    private val _statusText = MutableStateFlow("محرك دبلجة Gemini TTS جاهز")
     val statusText: StateFlow<String> = _statusText.asStateFlow()
 
-    private val _installedEngines = MutableStateFlow<List<Pair<String, String>>>(emptyList())
-    val installedEngines: StateFlow<List<Pair<String, String>>> = _installedEngines.asStateFlow()
-
     private var onLatencyCallback: ((Long) -> Unit)? = null
-
-    init {
-        initialize(null)
-    }
-
-    fun initialize(enginePackage: String?) {
-        shutdown()
-        tts = if (enginePackage.isNullOrBlank()) {
-            TextToSpeech(appContext) { status -> onInit(status) }
-        } else {
-            TextToSpeech(appContext, { status -> onInit(status) }, enginePackage)
-        }
-    }
-
-    private fun onInit(status: Int) {
-        val engine = tts ?: return
-        if (status != TextToSpeech.SUCCESS) {
-            isReady = false
-            _statusText.value = "تعذر تهيئة محرك TTS المحلي على هذا الجهاز."
-            return
-        }
-        val arabicLocale = Locale.forLanguageTag("ar")
-        val langResult = engine.setLanguage(arabicLocale)
-        if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-            _statusText.value = "حزمة الصوت العربي غير مثبتة في محرك TTS الحالي."
-        } else {
-            _statusText.value = "محرك الدبلجة العربي جاهز"
-        }
-
-        _installedEngines.value = runCatching {
-            engine.engines.map { it.name to it.label }
-        }.getOrDefault(emptyList())
-
-        _availableVoices.value = runCatching {
-            engine.voices.orEmpty()
-                .filter { it.locale.language == "ar" }
-                .map { v ->
-                    TtsVoiceInfo(
-                        name = v.name,
-                        localeTag = v.locale.toLanguageTag(),
-                        labelAr = "${v.locale.displayCountry.ifBlank { "عربي" }} • ${v.name.takeLast(12)}",
-                        isOffline = !v.isNetworkConnectionRequired
-                    )
-                }
-        }.getOrDefault(emptyList())
-
-        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {
-                isSpeaking = true
-            }
-
-            override fun onDone(utteranceId: String?) {
-                isSpeaking = false
-                drainNext()
-            }
-
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                isSpeaking = false
-                drainNext()
-            }
-        })
-        isReady = true
-    }
 
     fun setLatencyListener(cb: (Long) -> Unit) {
         onLatencyCallback = cb
     }
 
-    fun updateSettings(settings: DubbingSettings) {
+    fun updateSettings(settings: DubbingSettings, fallbackTtsModelId: String = "gemini-3.8-flash-lite-tts") {
         val wasMuted = currentSettings.muted
         currentSettings = settings
+        fallbackModelId = fallbackTtsModelId
         if (settings.muted && !wasMuted) {
             stopSpeakingNow()
         }
@@ -230,63 +164,125 @@ class AndroidDubbingEngine(context: Context) {
             speakerLabel = speakerLabel,
             settings = currentSettings
         )
-        if (accepted && !isSpeaking) {
-            drainNext()
+        if (accepted && (playbackJob == null || playbackJob?.isActive != true)) {
+            startDrainLoop()
         }
     }
 
-    fun speakTestSample(sampleText: String = "مرحباً، هذا اختبار لصوت الدبلجة العربية في تطبيق فيروز للذكاء الاصطناعي.") {
-        if (!isReady) {
-            _statusText.value = "محرك الدبلجة غير جاهز بعد أو لا يحتوي على صوت عربي."
+    fun speakTestSample(sampleText: String = "مرحباً، هذا اختبار لصوت الدبلجة العربية عبر محرك Gemini في تطبيق فيروز.") {
+        stopSpeakingNow()
+        playbackJob = scope.launch {
+            synthesizeAndPlay(
+                text = sampleText,
+                speakerLabel = null,
+                createdAtMs = System.currentTimeMillis()
+            )
+        }
+    }
+
+    private fun startDrainLoop() {
+        playbackJob = scope.launch {
+            while (isActive && !currentSettings.muted && currentSettings.mode == DubbingMode.SUBTITLE_AND_DUBBING) {
+                val next = queueController.pollNextValid() ?: break
+                synthesizeAndPlay(next.translatedArabicText, next.speakerLabel, next.createdAtMs)
+            }
+        }
+    }
+
+    private suspend fun synthesizeAndPlay(text: String, speakerLabel: String?, createdAtMs: Long) {
+        val apiKey = runCatching { apiKeyProvider() }.getOrDefault("")
+        if (apiKey.isBlank()) {
+            _statusText.value = "أضف مفتاح Gemini API لتفعيل الدبلجة الصوتية."
             return
         }
-        speakInternal(sampleText, "test_sample_${System.currentTimeMillis()}", null)
+        val settings = currentSettings
+        val desiredVoice = if (!speakerLabel.isNullOrBlank()) {
+            settings.speakerVoices[speakerLabel] ?: settings.selectedVoiceName
+        } else {
+            settings.selectedVoiceName
+        }.ifBlank { "Kore" }
+
+        try {
+            _statusText.value = "جارٍ توليد الدبلجة عبر Gemini TTS..."
+            val audio = geminiEngine.synthesizeSpeech(
+                apiKey = apiKey,
+                arabicText = text,
+                voiceName = desiredVoice,
+                toneStyle = settings.toneStyle,
+                primaryModelId = settings.ttsProviderId.ifBlank { "gemini-3.8-flash-tts" },
+                fallbackModelId = fallbackModelId
+            )
+            onLatencyCallback?.invoke((System.currentTimeMillis() - createdAtMs).coerceAtLeast(1L))
+            _statusText.value = "يعمل بصوت $desiredVoice (${audio.modelUsed})"
+            playPcm16(audio.pcm16Bytes, audio.sampleRateHz, settings.volume.coerceIn(0f, 1f))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini TTS failed", e)
+            _statusText.value = e.localizedMessage ?: "تعذر تشغيل دبلجة Gemini TTS."
+        }
+    }
+
+    private suspend fun playPcm16(pcmBytes: ByteArray, sampleRateHz: Int, volume: Float) = withContext(Dispatchers.IO) {
+        if (pcmBytes.isEmpty()) return@withContext
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRateHz,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(4096)
+
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRateHz)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(minBuf.coerceAtLeast(pcmBytes.size.coerceAtMost(32768)))
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+
+        activeTrack = track
+        try {
+            track.setVolume(volume)
+            track.play()
+            var offset = 0
+            val chunkSize = 4096
+            while (offset < pcmBytes.size && isActive && !currentSettings.muted) {
+                val toWrite = (pcmBytes.size - offset).coerceAtMost(chunkSize)
+                val written = track.write(pcmBytes, offset, toWrite)
+                if (written <= 0) break
+                offset += written
+            }
+            if (!currentSettings.muted) {
+                runCatching { track.stop() }
+            }
+        } finally {
+            runCatching { track.release() }
+            if (activeTrack === track) activeTrack = null
+        }
     }
 
     fun stopSpeakingNow() {
         queueController.clear()
-        isSpeaking = false
-        runCatching { tts?.stop() }
+        playbackJob?.cancel()
+        playbackJob = null
+        runCatching {
+            activeTrack?.pause()
+            activeTrack?.flush()
+            activeTrack?.stop()
+        }
     }
 
     fun shutdown() {
         stopSpeakingNow()
-        runCatching { tts?.shutdown() }
-        tts = null
-        isReady = false
-    }
-
-    private fun drainNext() {
-        if (!isReady || currentSettings.muted || currentSettings.mode != DubbingMode.SUBTITLE_AND_DUBBING) return
-        val next = queueController.pollNextValid() ?: return
-        val waitMs = (System.currentTimeMillis() - next.createdAtMs).coerceAtLeast(0L)
-        onLatencyCallback?.invoke(waitMs)
-        speakInternal(next.translatedArabicText, next.segmentId, next.speakerLabel)
-    }
-
-    private fun speakInternal(text: String, utteranceId: String, speakerLabel: String?) {
-        val engine = tts ?: return
-        engine.setSpeechRate(currentSettings.speechRate.coerceIn(0.6f, 1.8f))
-        engine.setPitch(currentSettings.pitch.coerceIn(0.6f, 1.6f))
-
-        val desiredVoiceName = if (!speakerLabel.isNullOrBlank()) {
-            currentSettings.speakerVoices[speakerLabel] ?: currentSettings.selectedVoiceName
-        } else {
-            currentSettings.selectedVoiceName
-        }
-        if (desiredVoiceName.isNotBlank()) {
-            val match: Voice? = runCatching {
-                engine.voices?.firstOrNull { it.name == desiredVoiceName }
-            }.getOrNull()
-            if (match != null) {
-                engine.voice = match
-            }
-        }
-
-        val params = Bundle().apply {
-            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, currentSettings.volume.coerceIn(0f, 1f))
-        }
-        isSpeaking = true
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+        scope.cancel()
     }
 }

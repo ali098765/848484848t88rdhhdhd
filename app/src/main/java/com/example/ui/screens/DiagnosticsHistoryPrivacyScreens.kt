@@ -287,8 +287,8 @@ fun DiagnosticsAndMoreScreen(vm: FayroozViewModel, initialTab: String = "perf") 
                         )
                         Text(
                             "• لا يُحفظ أي صوت خام على الجهاز نهائياً.\n" +
-                                "• مفاتيح API مشفرة محلياً عبر Android Keystore (AES-256-GCM).\n" +
-                                "• لا يتم إرسال الصوت إلا للمحرك الذي اخترته أنت صراحةً.\n" +
+                                "• مفتاح Gemini API الشخصي مشفر محلياً على جهازك عبر Android Keystore (AES-256-GCM).\n" +
+                                "• يتصل التطبيق مباشرة بواجهة Gemini API الرسمية باستخدام مفتاحك فقط (بدون خوادم وسيطة أو Firebase).\n" +
                                 "• لا يبدأ التقاط صوت النظام إلا بعد موافقة MediaProjection في كل جلسة (Android 14+).\n" +
                                 "• صلاحية RECORD_AUDIO مطلوبة تقنياً لآلية AudioPlaybackCapture فقط، والميكروفون غير مستخدم كمصدر ترجمة.",
                             style = MaterialTheme.typography.bodySmall,

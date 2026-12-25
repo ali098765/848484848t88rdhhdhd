@@ -143,8 +143,8 @@ class SettingsStore(private val context: Context) {
             dubbing = DubbingSettings(
                 mode = mode,
                 muted = p[Keys.DUBBING_MUTED] ?: false,
-                ttsProviderId = p[Keys.TTS_PROVIDER] ?: "android_tts",
-                selectedVoiceName = p[Keys.TTS_VOICE] ?: "",
+                ttsProviderId = p[Keys.TTS_PROVIDER]?.trim()?.takeIf { it.isNotBlank() && it != "android_tts" } ?: "gemini-3.8-flash-tts",
+                selectedVoiceName = p[Keys.TTS_VOICE]?.ifBlank { "Kore" } ?: "Kore",
                 preferredGender = p[Keys.TTS_GENDER] ?: "auto",
                 speechRate = p[Keys.TTS_RATE] ?: 1.05f,
                 pitch = p[Keys.TTS_PITCH] ?: 1.0f,
@@ -185,12 +185,12 @@ class SettingsStore(private val context: Context) {
             ),
             engines = EngineSelectionSettings(
                 smartAutoSelect = p[Keys.ENG_SMART] ?: true,
-                primaryAsrId = p[Keys.ENG_ASR_PRI] ?: "gemini_live",
-                fallbackAsrId = p[Keys.ENG_ASR_FB] ?: "deepgram_nova3",
-                primaryTranslationId = p[Keys.ENG_MT_PRI] ?: "gemini_hydrogen",
-                fallbackTranslationId = p[Keys.ENG_MT_FB] ?: "gemini_flash_lite",
-                primaryDubbingId = p[Keys.ENG_TTS_PRI] ?: "android_tts",
-                fallbackDubbingId = p[Keys.ENG_TTS_FB] ?: "gemini_tts"
+                primaryAsrId = p[Keys.ENG_ASR_PRI]?.trim()?.takeIf { it.isNotBlank() && !it.contains("_") } ?: "gemini-4-hydrogen",
+                fallbackAsrId = p[Keys.ENG_ASR_FB]?.trim()?.takeIf { it.isNotBlank() && !it.contains("_") } ?: "gemini-helium",
+                primaryTranslationId = p[Keys.ENG_MT_PRI]?.trim()?.takeIf { it.isNotBlank() && !it.contains("_") } ?: "gemini-4-hydrogen",
+                fallbackTranslationId = p[Keys.ENG_MT_FB]?.trim()?.takeIf { it.isNotBlank() && !it.contains("_") } ?: "gemini-helium",
+                primaryDubbingId = p[Keys.ENG_TTS_PRI]?.trim()?.takeIf { it.isNotBlank() && !it.contains("_") } ?: "gemini-3.8-flash-tts",
+                fallbackDubbingId = p[Keys.ENG_TTS_FB]?.trim()?.takeIf { it.isNotBlank() && !it.contains("_") } ?: "gemini-3.8-flash-lite-tts"
             ),
             privacy = PrivacySettings(
                 saveHistory = p[Keys.SAVE_HISTORY] ?: false,

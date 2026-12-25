@@ -42,13 +42,44 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import com.example.core.model.ApiKeyEntry
+import com.example.core.model.ProviderCatalog
 import com.example.ui.theme.CyanBright
 import com.example.ui.theme.CyanNeon
 import com.example.ui.theme.MetricTextStyle
 import com.example.ui.theme.NavyBorder
+import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavySurface
 import com.example.ui.theme.NavySurfaceElevated
 import com.example.ui.theme.SkyElectric
+import com.example.ui.theme.StatusAmber
+import com.example.ui.theme.StatusCoral
 import com.example.ui.theme.StatusMint
 import kotlin.math.sin
 
@@ -324,3 +355,220 @@ fun TwoLineSubtitleBox(
         }
     }
 }
+
+@Composable
+fun GeminiApiKeyCard(
+    storedEntry: ApiKeyEntry?,
+    isTesting: Boolean,
+    testMessage: String?,
+    testOk: Boolean?,
+    onSaveAndTest: (String) -> Unit,
+    onRetest: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ctx = LocalContext.current
+    var apiKeyInput by remember { mutableStateOf("") }
+    var showKey by remember { mutableStateOf(false) }
+
+    val borderAccent = when {
+        storedEntry?.isValid == true -> StatusMint.copy(alpha = 0.6f)
+        storedEntry?.isValid == false -> StatusCoral.copy(alpha = 0.6f)
+        else -> CyanNeon.copy(alpha = 0.6f)
+    }
+
+    GlassCard(
+        modifier = modifier,
+        borderColor = borderAccent
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SectionHeader(
+                title = "مفتاح Gemini API الشخصي",
+                subtitle = "المحرك الوحيد للتعرف الصوتي والترجمة والدبلجة (مشفّر محلياً)",
+                icon = Icons.Rounded.Key,
+                modifier = Modifier.weight(1f)
+            )
+            if (storedEntry != null) {
+                val pillColor = when (storedEntry.isValid) {
+                    true -> StatusMint
+                    false -> StatusCoral
+                    null -> StatusAmber
+                }
+                StatusPill(storedEntry.lastTestStatus, pillColor)
+            }
+        }
+
+        if (storedEntry != null) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = NavySurfaceElevated,
+                border = BorderStroke(1.dp, NavyBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = StatusMint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "المفتاح المحفوظ (AES-256-GCM): ${storedEntry.maskedKey}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (storedEntry.lastTestLatencyMs != null && storedEntry.lastTestLatencyMs > 0L) {
+                            Text(
+                                text = "زمن استجابة الاختبار: ${storedEntry.lastTestLatencyMs}ms",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onRetest,
+                        enabled = !isTesting,
+                        modifier = Modifier.testTag("retest_gemini_key_button")
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "إعادة اختبار المفتاح", tint = CyanNeon)
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        enabled = !isTesting,
+                        modifier = Modifier.testTag("delete_gemini_key_button")
+                    ) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "حذف المفتاح", tint = StatusCoral)
+                    }
+                }
+            }
+        }
+
+        // Button to open Google AI Studio API Key page in browser
+        OutlinedButton(
+            onClick = {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(ProviderCatalog.GEMINI_API_KEY_URL))
+                runCatching { ctx.startActivity(intent) }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("get_gemini_api_key_button"),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, CyanNeon.copy(alpha = 0.65f))
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                contentDescription = null,
+                tint = CyanNeon,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "جلب مفتاح Gemini API",
+                color = CyanNeon,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        // Input field for pasting long Gemini API key
+        OutlinedTextField(
+            value = apiKeyInput,
+            onValueChange = { apiKeyInput = it },
+            label = { Text("الصق مفتاح Gemini API هنا") },
+            placeholder = { Text("AIza...") },
+            singleLine = false,
+            maxLines = 3,
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { showKey = !showKey }) {
+                    Icon(
+                        imageVector = if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (showKey) "إخفاء المفتاح" else "إظهار المفتاح",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = CyanNeon,
+                unfocusedBorderColor = NavyBorder,
+                focusedContainerColor = NavySurfaceElevated,
+                unfocusedContainerColor = NavySurfaceElevated
+            ),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("gemini_api_key_input")
+        )
+
+        // Save and Test Connection button
+        Button(
+            onClick = {
+                onSaveAndTest(apiKeyInput.trim())
+            },
+            enabled = apiKeyInput.isNotBlank() && !isTesting,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("save_and_test_gemini_key_button"),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = CyanNeon,
+                contentColor = NavyDeep
+            )
+        ) {
+            if (isTesting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = NavyDeep,
+                    strokeWidth = 2.dp
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("جارٍ الحفظ والاختبار...", fontWeight = FontWeight.Bold)
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.VerifiedUser,
+                    contentDescription = null,
+                    modifier = Modifier.size(19.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "حفظ المفتاح واختبار الاتصال",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        if (!testMessage.isNullOrBlank()) {
+            val msgColor = when (testOk) {
+                true -> StatusMint
+                false -> StatusCoral
+                null -> CyanNeon
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = msgColor.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, msgColor.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = testMessage,
+                    modifier = Modifier.padding(10.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = msgColor
+                )
+            }
+        }
+    }
+}
+

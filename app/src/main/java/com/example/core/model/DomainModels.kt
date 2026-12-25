@@ -9,17 +9,14 @@ enum class EngineRole(val labelAr: String) {
 }
 
 enum class PricingTier(val labelAr: String) {
-    FREE_LOCAL("مجاني محلياً"),
-    FREE_TIER_LIMITED("حصة مجانية محدودة"),
-    FREE_CREDIT("رصيد تجريبي مجاني"),
-    PAID_REQUIRED("يتطلب دفعاً")
+    FREE_LOCAL("مدمج مجاني محلياً"),
+    FREE_TIER_LIMITED("حصة مجانية بمفتاح Gemini"),
+    PAID_REQUIRED("يتطلب فوترة عند التوسع")
 }
 
 enum class ProcessingLocation(val labelAr: String) {
     ON_DEVICE("على الجهاز فقط"),
-    CLOUD_FIREBASE("سحابي (Firebase AI Logic)"),
-    CLOUD_BYOK("سحابي (مفتاحك BYOK)"),
-    SELF_HOSTED("خادمك الخاص (WebSocket)")
+    GEMINI_DIRECT_BYOK("Gemini API مباشر (مفتاحك الشخصي)")
 }
 
 data class ProviderDescriptor(
@@ -31,7 +28,6 @@ data class ProviderDescriptor(
     val freeQuotaAr: String,
     val paidRateAr: String,
     val requiresApiKey: Boolean,
-    val requiresEndpoint: Boolean = false,
     val supportsStreaming: Boolean,
     val supportsDiarization: Boolean = false,
     val supportsArabicDialects: Boolean = false,
@@ -39,8 +35,21 @@ data class ProviderDescriptor(
     val latencyScore: Int, // 1..100 (higher = faster)
     val accuracyScore: Int, // 1..100 (higher = more accurate)
     val lowEndDeviceFriendly: Boolean,
-    val notesAr: String,
-    val defaultEndpoint: String = ""
+    val notesAr: String
+)
+
+data class GeminiVoiceDescriptor(
+    val id: String,
+    val labelAr: String,
+    val styleAr: String
+)
+
+data class AvailableGeminiModel(
+    val id: String,
+    val displayName: String,
+    val description: String = "",
+    val supportedMethods: List<String> = emptyList(),
+    val isTtsCandidate: Boolean = false
 )
 
 data class DialectInfo(
@@ -82,8 +91,8 @@ enum class DubbingMode(val labelAr: String) {
 data class DubbingSettings(
     val mode: DubbingMode = DubbingMode.SUBTITLE_ONLY,
     val muted: Boolean = false,
-    val ttsProviderId: String = "android_tts",
-    val selectedVoiceName: String = "",
+    val ttsProviderId: String = "gemini-3.8-flash-tts",
+    val selectedVoiceName: String = "Kore",
     val preferredGender: String = "auto", // auto, male, female
     val speechRate: Float = 1.05f,
     val pitch: Float = 1.0f,
@@ -131,12 +140,12 @@ data class LanguageSettings(
 
 data class EngineSelectionSettings(
     val smartAutoSelect: Boolean = true,
-    val primaryAsrId: String = "gemini_live",
-    val fallbackAsrId: String = "deepgram_nova3",
-    val primaryTranslationId: String = "gemini_hydrogen",
-    val fallbackTranslationId: String = "gemini_flash_lite",
-    val primaryDubbingId: String = "android_tts",
-    val fallbackDubbingId: String = "gemini_tts"
+    val primaryAsrId: String = "gemini-4-hydrogen",
+    val fallbackAsrId: String = "gemini-helium",
+    val primaryTranslationId: String = "gemini-4-hydrogen",
+    val fallbackTranslationId: String = "gemini-helium",
+    val primaryDubbingId: String = "gemini-3.8-flash-tts",
+    val fallbackDubbingId: String = "gemini-3.8-flash-lite-tts"
 )
 
 data class PrivacySettings(
@@ -158,28 +167,52 @@ enum class OperatingPreset(
     LOWEST_LATENCY(
         "lowest_latency",
         "أقل تأخير",
-        "أسرع استجابة ممكنة للترجمة الحية (Chunk=0, Queue=0)",
+        "أسرع استجابة من جيل Gemini 4 (Chunk=0, Queue=0)",
         AudioDspSettings(sensitivity = 68, autoSensitivity = false, noiseSuppressionEnabled = true, preRollMs = 160, hangoverMs = 240),
         ChunkQueueSettings(chunkSizeMs = 0, autoChunkSize = false, maxLatencyQueueMs = 0, autoLatencyQueue = false),
-        EngineSelectionSettings(smartAutoSelect = false, primaryAsrId = "gemini_live", fallbackAsrId = "deepgram_nova3", primaryTranslationId = "gemini_flash_lite", fallbackTranslationId = "gemini_hydrogen"),
+        EngineSelectionSettings(
+            smartAutoSelect = false,
+            primaryAsrId = "gemini-helium",
+            fallbackAsrId = "gemini-4-hydrogen",
+            primaryTranslationId = "gemini-helium",
+            fallbackTranslationId = "gemini-4-hydrogen",
+            primaryDubbingId = "gemini-3.8-flash-lite-tts",
+            fallbackDubbingId = "gemini-3.8-flash-tts"
+        ),
         DubbingMode.SUBTITLE_ONLY
     ),
     HIGHEST_ACCURACY(
         "highest_accuracy",
         "أعلى دقة",
-        "سياق أوسع وتدقيق أعلى للجمل واللهجات",
+        "سياق أوسع وتدقيق أعلى للجمل واللهجات عبر Gemini 4 Hydrogen",
         AudioDspSettings(sensitivity = 60, autoSensitivity = true, noiseSuppressionEnabled = true, noiseSuppressionStrength = 55, preRollMs = 240, hangoverMs = 450),
         ChunkQueueSettings(chunkSizeMs = 120, autoChunkSize = true, maxLatencyQueueMs = 800, autoLatencyQueue = true),
-        EngineSelectionSettings(smartAutoSelect = false, primaryAsrId = "gemini_transcribe_live", fallbackAsrId = "openai_live_transcribe", primaryTranslationId = "gemini_hydrogen", fallbackTranslationId = "gemini_flash_lite"),
+        EngineSelectionSettings(
+            smartAutoSelect = false,
+            primaryAsrId = "gemini-4-hydrogen",
+            fallbackAsrId = "gemini-helium",
+            primaryTranslationId = "gemini-4-hydrogen",
+            fallbackTranslationId = "gemini-helium",
+            primaryDubbingId = "gemini-3.8-flash-tts",
+            fallbackDubbingId = "gemini-3.8-flash-lite-tts"
+        ),
         DubbingMode.SUBTITLE_ONLY
     ),
     MOVIES(
         "movies",
         "وضع الأفلام",
-        "دبلجة متزامنة وحساس للهمس مع وصف الأحداث الصوتية",
+        "دبلجة عصبية متزامنة وحساسة للهمس مع وصف الأحداث الصوتية",
         AudioDspSettings(sensitivity = 78, autoSensitivity = true, digitalGainDb = 3f, voiceEnhancementEnabled = true, noiseSuppressionEnabled = true, preRollMs = 220, hangoverMs = 400),
         ChunkQueueSettings(chunkSizeMs = 40, autoChunkSize = true, maxLatencyQueueMs = 250, autoLatencyQueue = true),
-        EngineSelectionSettings(smartAutoSelect = true, primaryAsrId = "gemini_live", fallbackAsrId = "gemini_transcribe_live", primaryTranslationId = "gemini_hydrogen", fallbackTranslationId = "gemini_flash_lite"),
+        EngineSelectionSettings(
+            smartAutoSelect = true,
+            primaryAsrId = "gemini-4-hydrogen",
+            fallbackAsrId = "gemini-helium",
+            primaryTranslationId = "gemini-4-hydrogen",
+            fallbackTranslationId = "gemini-helium",
+            primaryDubbingId = "gemini-3.8-flash-tts",
+            fallbackDubbingId = "gemini-3.8-flash-lite-tts"
+        ),
         DubbingMode.SUBTITLE_AND_DUBBING
     ),
     DIALOGUE(
@@ -188,16 +221,32 @@ enum class OperatingPreset(
         "تمييز المتحدثين والحفاظ على تسلسل المحادثة",
         AudioDspSettings(sensitivity = 70, autoSensitivity = true, noiseSuppressionEnabled = true, preRollMs = 200, hangoverMs = 350),
         ChunkQueueSettings(chunkSizeMs = 20, autoChunkSize = true, maxLatencyQueueMs = 150, autoLatencyQueue = true),
-        EngineSelectionSettings(smartAutoSelect = true, primaryAsrId = "assemblyai_streaming", fallbackAsrId = "gemini_live", primaryTranslationId = "gemini_hydrogen", fallbackTranslationId = "gemini_flash_lite"),
+        EngineSelectionSettings(
+            smartAutoSelect = true,
+            primaryAsrId = "gemini-4-hydrogen",
+            fallbackAsrId = "gemini-helium",
+            primaryTranslationId = "gemini-4-hydrogen",
+            fallbackTranslationId = "gemini-helium",
+            primaryDubbingId = "gemini-3.8-flash-tts",
+            fallbackDubbingId = "gemini-3.8-flash-lite-tts"
+        ),
         DubbingMode.SUBTITLE_AND_DUBBING
     ),
     FAST_SPEECH(
         "fast_speech",
         "الكلام السريع",
-        "دفعات قصيرة وطابور مانع للتراكم لمواكبة السرعة",
+        "دفعات قصيرة وطابور مانع للتراكم مع Gemini Helium",
         AudioDspSettings(sensitivity = 66, autoSensitivity = false, preRollMs = 160, hangoverMs = 200),
         ChunkQueueSettings(chunkSizeMs = 0, autoChunkSize = false, maxLatencyQueueMs = 0, autoLatencyQueue = false),
-        EngineSelectionSettings(smartAutoSelect = true, primaryAsrId = "gemini_live", fallbackAsrId = "deepgram_nova3", primaryTranslationId = "gemini_flash_lite", fallbackTranslationId = "gemini_hydrogen"),
+        EngineSelectionSettings(
+            smartAutoSelect = false,
+            primaryAsrId = "gemini-helium",
+            fallbackAsrId = "gemini-4-hydrogen",
+            primaryTranslationId = "gemini-helium",
+            fallbackTranslationId = "gemini-4-hydrogen",
+            primaryDubbingId = "gemini-3.8-flash-lite-tts",
+            fallbackDubbingId = "gemini-3.8-flash-tts"
+        ),
         DubbingMode.SUBTITLE_ONLY
     ),
     QUIET_SPEECH(
@@ -206,7 +255,15 @@ enum class OperatingPreset(
         "حساسية قصوى لالتقاط الهمس مع تضخيم آمن محكوم بمحدد",
         AudioDspSettings(sensitivity = 94, autoSensitivity = false, digitalGainDb = 8f, voiceEnhancementEnabled = true, noiseSuppressionEnabled = true, noiseSuppressionStrength = 35, preRollMs = 260, hangoverMs = 500),
         ChunkQueueSettings(chunkSizeMs = 40, autoChunkSize = true, maxLatencyQueueMs = 200, autoLatencyQueue = true),
-        EngineSelectionSettings(smartAutoSelect = true, primaryAsrId = "gemini_transcribe_live", fallbackAsrId = "gemini_live", primaryTranslationId = "gemini_hydrogen", fallbackTranslationId = "gemini_flash_lite"),
+        EngineSelectionSettings(
+            smartAutoSelect = true,
+            primaryAsrId = "gemini-4-hydrogen",
+            fallbackAsrId = "gemini-helium",
+            primaryTranslationId = "gemini-4-hydrogen",
+            fallbackTranslationId = "gemini-helium",
+            primaryDubbingId = "gemini-3.8-flash-tts",
+            fallbackDubbingId = "gemini-3.8-flash-lite-tts"
+        ),
         DubbingMode.SUBTITLE_ONLY
     ),
     NOISY(
@@ -215,31 +272,55 @@ enum class OperatingPreset(
         "عزل ضوضاء قوي ومرشح ترددات عالية لمنع الضجيج",
         AudioDspSettings(sensitivity = 52, autoSensitivity = true, digitalGainDb = 1.5f, voiceEnhancementEnabled = true, noiseSuppressionEnabled = true, noiseSuppressionStrength = 85, highPassFilterEnabled = true, preRollMs = 200, hangoverMs = 300),
         ChunkQueueSettings(chunkSizeMs = 60, autoChunkSize = true, maxLatencyQueueMs = 300, autoLatencyQueue = true),
-        EngineSelectionSettings(smartAutoSelect = true, primaryAsrId = "deepgram_nova3", fallbackAsrId = "gemini_live", primaryTranslationId = "gemini_hydrogen", fallbackTranslationId = "gemini_flash_lite"),
+        EngineSelectionSettings(
+            smartAutoSelect = true,
+            primaryAsrId = "gemini-4-hydrogen",
+            fallbackAsrId = "gemini-helium",
+            primaryTranslationId = "gemini-4-hydrogen",
+            fallbackTranslationId = "gemini-helium",
+            primaryDubbingId = "gemini-3.8-flash-tts",
+            fallbackDubbingId = "gemini-3.8-flash-lite-tts"
+        ),
         DubbingMode.SUBTITLE_ONLY
     ),
     DATA_SAVER(
         "data_saver",
         "توفير الإنترنت",
-        "بوابة VAD مشددة ودفعات أكبر لخفض استهلاك البيانات",
+        "بوابة VAD مشددة ودفعات أكبر مع نموذج Gemini Helium السريع",
         AudioDspSettings(sensitivity = 48, autoSensitivity = false, noiseSuppressionEnabled = true, noiseSuppressionStrength = 65, preRollMs = 180, hangoverMs = 260),
         ChunkQueueSettings(chunkSizeMs = 250, autoChunkSize = false, maxLatencyQueueMs = 1000, autoLatencyQueue = true),
-        EngineSelectionSettings(smartAutoSelect = false, primaryAsrId = "groq_whisper_turbo", fallbackAsrId = "vosk_local", primaryTranslationId = "gemini_flash_lite", fallbackTranslationId = "gemini_hydrogen"),
+        EngineSelectionSettings(
+            smartAutoSelect = false,
+            primaryAsrId = "gemini-helium",
+            fallbackAsrId = "gemini-3.5-flash-lite",
+            primaryTranslationId = "gemini-helium",
+            fallbackTranslationId = "gemini-3.5-flash-lite",
+            primaryDubbingId = "gemini-3.8-flash-lite-tts",
+            fallbackDubbingId = "gemini-3.8-flash-tts"
+        ),
         DubbingMode.SUBTITLE_ONLY
     ),
-    LOCAL_ONLY(
-        "local_only",
-        "المعالجة المحلية",
-        "أولوية كاملة للمحركات التي تعمل على الجهاز دون إنترنت",
-        AudioDspSettings(sensitivity = 68, autoSensitivity = true, noiseSuppressionEnabled = true, preRollMs = 200, hangoverMs = 350),
-        ChunkQueueSettings(chunkSizeMs = 0, autoChunkSize = true, maxLatencyQueueMs = 0, autoLatencyQueue = true),
-        EngineSelectionSettings(smartAutoSelect = false, primaryAsrId = "sherpa_zipformer", fallbackAsrId = "vosk_local", primaryTranslationId = "local_glossary_fallback", fallbackTranslationId = "gemini_flash_lite", primaryDubbingId = "android_tts", fallbackDubbingId = "android_tts"),
+    DUBBING_FOCUS(
+        "dubbing_focus",
+        "تركيز الدبلجة الصوتية",
+        "موازن مثالي بين وضوح النطق العربي عبر Gemini TTS واستمرارية النص",
+        AudioDspSettings(sensitivity = 72, autoSensitivity = true, preRollMs = 200, hangoverMs = 380),
+        ChunkQueueSettings(chunkSizeMs = 40, autoChunkSize = true, maxLatencyQueueMs = 200, autoLatencyQueue = true),
+        EngineSelectionSettings(
+            smartAutoSelect = false,
+            primaryAsrId = "gemini-4-hydrogen",
+            fallbackAsrId = "gemini-helium",
+            primaryTranslationId = "gemini-4-hydrogen",
+            fallbackTranslationId = "gemini-helium",
+            primaryDubbingId = "gemini-3.8-flash-tts",
+            fallbackDubbingId = "gemini-3.8-flash-lite-tts"
+        ),
         DubbingMode.SUBTITLE_AND_DUBBING
     ),
     SMART_AUTO(
         "smart_auto",
         "التلقائي الذكي",
-        "يختار المحرك والعتبة والطابور تلقائياً حسب الشبكة والجهاز",
+        "يختار Gemini 4 Hydrogen افتراضياً ويتحول تلقائياً لـ Helium عند بطء الشبكة",
         AudioDspSettings(),
         ChunkQueueSettings(),
         EngineSelectionSettings(smartAutoSelect = true),
@@ -250,7 +331,7 @@ enum class OperatingPreset(
 enum class SessionStatus(val labelAr: String) {
     IDLE("جاهز للتشغيل"),
     REQUESTING_PERMISSION("بانتظار الصلاحيات"),
-    CONNECTING("جارٍ الاتصال بالمحرك"),
+    CONNECTING("جارٍ الاتصال بـ Gemini"),
     CAPTURING("يلتقط صوت النظام"),
     RECONNECTING("إعادة اتصال تلقائية"),
     AUDIO_PAUSED("توقف مصدر الصوت"),
@@ -324,7 +405,7 @@ data class PerformanceSnapshot(
     val audioLevelRms: Float = 0f,
     val isSpeechDetected: Boolean = false,
     val currentEvent: AudioEventType = AudioEventType.SILENCE,
-    val activeEngineLabel: String = "Gemini Live / Hydrogen",
+    val activeEngineLabel: String = "Gemini API المباشر",
     val diagnosis: List<SelfDiagnosisItem> = emptyList()
 )
 

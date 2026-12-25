@@ -67,6 +67,7 @@ import com.example.core.model.DialectCatalog
 import com.example.core.model.DubbingMode
 import com.example.core.model.OperatingPreset
 import com.example.core.model.SessionStatus
+import com.example.ui.components.GeminiApiKeyCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.LiveWaveformBar
 import com.example.ui.components.MetricChip
@@ -98,7 +99,12 @@ fun HomeScreen(
     val twoLines by vm.twoLineDisplay.collectAsStateWithLifecycle()
     val telemetry by vm.telemetry.collectAsStateWithLifecycle()
     val sandboxState by vm.sandboxState.collectAsStateWithLifecycle()
-    val decision = remember(prefs.engines, prefs.language.selectedDialectId) { vm.currentEngineDecision() }
+    val geminiKeyEntry by vm.geminiKeyEntry.collectAsStateWithLifecycle()
+    val keyTesting by vm.keyTesting.collectAsStateWithLifecycle()
+    val keyTestMessage by vm.keyTestMessage.collectAsStateWithLifecycle()
+    val keyTestOk by vm.keyTestOk.collectAsStateWithLifecycle()
+
+    val decision = remember(prefs.engines, prefs.language.selectedDialectId, geminiKeyEntry) { vm.currentEngineDecision() }
     val activeDialect = remember(prefs.language.selectedDialectId) { DialectCatalog.findById(prefs.language.selectedDialectId) }
     val activePreset = remember(prefs.activePresetId) {
         OperatingPreset.entries.firstOrNull { it.id == prefs.activePresetId } ?: OperatingPreset.SMART_AUTO
@@ -121,6 +127,21 @@ fun HomeScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Prominent Gemini API Key setup card at the VERY TOP when key is missing
+        if (geminiKeyEntry == null) {
+            item(key = "home_gemini_key_setup") {
+                GeminiApiKeyCard(
+                    storedEntry = null,
+                    isTesting = keyTesting,
+                    testMessage = keyTestMessage,
+                    testOk = keyTestOk,
+                    onSaveAndTest = { vm.saveAndTestGeminiKey(it) },
+                    onRetest = { vm.retestSavedGeminiKey() },
+                    onDelete = { vm.deleteGeminiKey() }
+                )
+            }
+        }
+
         // Hero Banner
         item {
             Surface(
@@ -170,7 +191,7 @@ fun HomeScreen(
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "ترجمة صوت النظام فقط • سطران • دبلجة ذكية",
+                                    text = "محرك Gemini المباشر • صوت النظام • سطران",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = CyanNeon
                                 )
@@ -195,7 +216,7 @@ fun HomeScreen(
             }
         }
 
-        // Primary Controls: Start/Stop System Audio Capture + Instant Mute Dubbing + Overlay
+        // Primary Controls: Start/Stop System Audio Capture + Instant Mute Dubbing
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -253,18 +274,11 @@ fun HomeScreen(
         // Strict 2-Line Floating Subtitle Live Preview
         item {
             GlassCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SectionHeader(
-                        title = "معاينة النافذة العائمة (سطران كحد أقصى)",
-                        subtitle = "اللهجة النشطة: ${activeDialect.nameAr} • دون نقاط (...)",
-                        icon = Icons.Rounded.PictureInPictureAlt,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                SectionHeader(
+                    title = "معاينة النافذة العائمة (سطران كحد أقصى)",
+                    subtitle = "اللهجة النشطة: ${activeDialect.nameAr} • دون نقاط (...)",
+                    icon = Icons.Rounded.PictureInPictureAlt
+                )
                 TwoLineSubtitleBox(
                     line1 = twoLines.first,
                     line2 = twoLines.second,
@@ -299,12 +313,12 @@ fun HomeScreen(
             }
         }
 
-        // Real Live Gemini Streaming Translation Sandbox (works immediately via Firebase AI Logic!)
+        // Direct Gemini API Live Streaming Translation Sandbox
         item {
             GlassCard(borderColor = SkyElectric.copy(alpha = 0.45f)) {
                 SectionHeader(
-                    title = "اختبار الترجمة الفورية بالذكاء الاصطناعي",
-                    subtitle = "متصل مباشرة بمحرك Gemini (${decision.translationProvider.name.substringBefore(" ")}) بلهجة ${activeDialect.nameAr}",
+                    title = "اختبار الترجمة الفورية (Gemini API)",
+                    subtitle = "النموذج النشط: ${decision.translationProvider.name} بلهجة ${activeDialect.nameAr}",
                     icon = Icons.Rounded.AutoAwesome
                 )
                 OutlinedTextField(
@@ -342,7 +356,7 @@ fun HomeScreen(
                         } else {
                             Icon(Icons.Rounded.Translate, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("ترجمة متدفقة الآن", fontWeight = FontWeight.Bold)
+                            Text("ترجمة فورية الآن", fontWeight = FontWeight.Bold)
                         }
                     }
                     OutlinedButton(
@@ -352,7 +366,7 @@ fun HomeScreen(
                             .testTag("sandbox_dub_button"),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(Icons.Rounded.RecordVoiceOver, contentDescription = "اختبار الدبلجة")
+                        Icon(Icons.Rounded.RecordVoiceOver, contentDescription = "اختبار دبلجة Gemini TTS")
                     }
                 }
 
@@ -370,7 +384,7 @@ fun HomeScreen(
                                 color = StatusMint
                             )
                             Text(
-                                text = "${if (st.fromCache) "من الكاش الذكي" else "استجابة مباشرة"} • ${st.latencyMs}ms",
+                                text = "${if (st.fromCache) "من الكاش الذكي" else "استجابة مباشرة من Gemini"} • ${st.latencyMs}ms",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -444,7 +458,7 @@ fun HomeScreen(
             }
         }
 
-        // Quick Navigation Tiles to All 14 Sub-Screens
+        // Quick Navigation Tiles
         item {
             GlassCard {
                 SectionHeader(
@@ -452,11 +466,26 @@ fun HomeScreen(
                     subtitle = "الوضع الحالي: ${activePreset.titleAr} • ${prefs.dubbing.mode.labelAr}",
                     icon = Icons.Rounded.Tune
                 )
-                QuickNavRow("إدارة المحركات الذكية والمقارنة", "${decision.asrProvider.name.substringBefore(" ")} / ${decision.translationProvider.name.substringBefore(" ")}", Icons.Rounded.Memory) { onNavigate("engines") }
-                QuickNavRow("إدارة مفاتيح API (BYOK المشفرة)", "Android Keystore AES-256-GCM", Icons.Rounded.AutoAwesome) { onNavigate("keys") }
-                QuickNavRow("اللغات واللهجات العربية (20 لهجة + القاموس)", activeDialect.nameAr, Icons.Rounded.Translate) { onNavigate("dialects") }
-                QuickNavRow("إعدادات الصوت، الحساسية، Chunk، Queue، الدبلجة", "حساسية ${prefs.dsp.sensitivity} • ${if (prefs.dubbing.mode == DubbingMode.SUBTITLE_AND_DUBBING) "مع دبلجة" else "نص فقط"}", Icons.Rounded.GraphicEq) { onNavigate("audio") }
-                QuickNavRow("الأداء والتشخيص والسجل والخصوصية", "RAM ${telemetry.ramUsedMb}MB • بطارية ${telemetry.batteryLevelPct}%", Icons.Rounded.Speed) { onNavigate("diagnostics") }
+                QuickNavRow(
+                    "محرك Gemini ومفتاح API والمقارنة",
+                    if (geminiKeyEntry != null) "المفتاح محفوظ ومشفر • ${decision.translationProvider.name}" else "بانتظار إضافة مفتاح Gemini API",
+                    Icons.Rounded.Memory
+                ) { onNavigate("engines") }
+                QuickNavRow(
+                    "اللغات واللهجات العربية (20 لهجة + القاموس)",
+                    activeDialect.nameAr,
+                    Icons.Rounded.Translate
+                ) { onNavigate("dialects") }
+                QuickNavRow(
+                    "إعدادات الصوت، الحساسية، Chunk، Queue، الدبلجة",
+                    "حساسية ${prefs.dsp.sensitivity} • ${if (prefs.dubbing.mode == DubbingMode.SUBTITLE_AND_DUBBING) "مع دبلجة Gemini" else "نص فقط"}",
+                    Icons.Rounded.GraphicEq
+                ) { onNavigate("audio") }
+                QuickNavRow(
+                    "الأداء والتشخيص والسجل والخصوصية",
+                    "RAM ${telemetry.ramUsedMb}MB • بطارية ${telemetry.batteryLevelPct}%",
+                    Icons.Rounded.Speed
+                ) { onNavigate("diagnostics") }
             }
         }
 

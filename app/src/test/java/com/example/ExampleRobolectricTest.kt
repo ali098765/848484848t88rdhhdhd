@@ -21,6 +21,7 @@ class ExampleRobolectricTest {
         val appName = context.getString(R.string.app_name)
         assertEquals("Fayrooz AI", appName)
         assertTrue("Expected at least 20 dialects + MSA", DialectCatalog.allDialects.size >= 23)
-        assertTrue("Expected extensible provider catalog", ProviderCatalog.providers.size >= 15)
+        assertTrue("Expected Gemini models and local DSP modules", ProviderCatalog.providers.size >= 7)
+        assertTrue("Expected Gemini TTS voices", ProviderCatalog.geminiVoices.isNotEmpty())
     }
 }

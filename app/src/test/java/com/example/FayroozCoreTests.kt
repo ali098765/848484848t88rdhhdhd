@@ -147,19 +147,60 @@ class FayroozCoreTests {
     }
 
     @Test
-    fun `engine manager switches to offline local engines when disconnected`() {
+    fun `engine manager uses gemini 4 hydrogen default and helium fast fallback`() {
         val mgr = EngineManager()
-        val offline = mgr.selectEngines(
+        val fast = mgr.selectEngines(
             settings = EngineSelectionSettings(smartAutoSelect = true),
             dialectId = "msa_modern",
-            networkRttMs = 150L,
-            isOnline = false,
+            networkRttMs = 950L,
+            isOnline = true,
             isLowEndDevice = true,
             preferFreeOnly = true,
-            availableApiKeyProviders = emptySet()
+            availableApiKeyProviders = setOf(com.example.core.model.ProviderCatalog.GEMINI_KEY_ID)
         )
-        assertEquals("android_tts", offline.dubbingProvider.id)
-        assertTrue(offline.reasonAr.contains("انقطاع"))
+        assertEquals("gemini-helium", fast.asrProvider.id)
+        assertEquals("gemini-helium", fast.translationProvider.id)
+        assertEquals("gemini-3.8-flash-lite-tts", fast.dubbingProvider.id)
+
+        val dialectChoice = mgr.selectEngines(
+            settings = EngineSelectionSettings(smartAutoSelect = true),
+            dialectId = "iraqi",
+            networkRttMs = 150L,
+            isOnline = true,
+            isLowEndDevice = false,
+            preferFreeOnly = false,
+            availableApiKeyProviders = setOf(com.example.core.model.ProviderCatalog.GEMINI_KEY_ID)
+        )
+        assertEquals("gemini-4-hydrogen", dialectChoice.asrProvider.id)
+        assertEquals("gemini-4-hydrogen", dialectChoice.translationProvider.id)
+        assertEquals("gemini-3.8-flash-tts", dialectChoice.dubbingProvider.id)
+
+        val customManual = mgr.selectEngines(
+            settings = EngineSelectionSettings(
+                smartAutoSelect = false,
+                primaryAsrId = "gemini-custom-test",
+                primaryTranslationId = "models/gemini-custom-mt",
+                primaryDubbingId = "gemini-custom-tts"
+            ),
+            dialectId = "iraqi",
+            networkRttMs = 150L,
+            isOnline = true,
+            isLowEndDevice = false,
+            preferFreeOnly = false,
+            availableApiKeyProviders = setOf(com.example.core.model.ProviderCatalog.GEMINI_KEY_ID)
+        )
+        assertEquals("gemini-custom-test", customManual.asrProvider.id)
+        assertEquals("gemini-custom-mt", customManual.translationProvider.id)
+        assertEquals("gemini-custom-tts", customManual.dubbingProvider.id)
+
+        // Ensure zero external providers exist in catalog
+        val banned = listOf("openai", "groq", "deepgram", "assemblyai", "azure", "elevenlabs", "whisper", "sherpa", "vosk", "parakeet", "firebase")
+        com.example.core.model.ProviderCatalog.providers.forEach { p ->
+            val blob = "${p.id} ${p.name} ${p.vendor}".lowercase()
+            banned.forEach { word ->
+                assertFalse("Banned provider word '$word' found in ${p.id}", blob.contains(word))
+            }
+        }
     }
 
     @Test
