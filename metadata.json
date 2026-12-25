@@ -1,0 +1,6 @@
+{
+  "name": "Fayrooz AI",
+  "description": "Real-time system audio translation to Arabic (MSA & 20 dialects) with 2-line floating overlay, dubbing, and multi-engine AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
